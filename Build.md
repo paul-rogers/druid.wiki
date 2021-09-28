@@ -11,6 +11,14 @@ brew install --cask adoptopenjdk8
 jenv add /Library/Java/JavaVirtualMachines/adoptopenjdk-8.jdk/Contents/Home
 ```
 
+If you use the newest Eclipse, you must change the JVM. The newest comes configured to use Java 16 by default. However, that version is strict about module enforcement and you'll get the following exception:
+
+```text
+...module java.base does not "opens java.lang" to unnamed module...
+```
+
+The solution is to configure Eclipse to use Java 11 instead.
+
 ## Build Scripts
 
 ```bash
