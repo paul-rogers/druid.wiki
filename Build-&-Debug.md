@@ -19,6 +19,8 @@ If you use the newest Eclipse, you must change the JVM. The newest comes configu
 ...module java.base does not "opens java.lang" to unnamed module...
 ```
 
+See this [StackOverflow article](https://stackoverflow.com/questions/41265266/how-to-solve-inaccessibleobjectexception-unable-to-make-member-accessible-m).
+
 The solution is to configure Eclipse to use Java 11 instead.
 
 ## Build Scripts
