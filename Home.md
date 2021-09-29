@@ -1,5 +1,5 @@
 Druid notes
 
-* [[Build]]
+* [[Build and Debug]]
 * [[Query Structure]]
 
