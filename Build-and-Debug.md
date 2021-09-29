@@ -2,7 +2,7 @@
 
 Druid officially uses Java 8. However, developers have found that everything except a few extensions work well with Java 11.
 
-Other products have newer dependencies. If you must use Java 8, then on the Mac, use `jenv` and `brew` to manage. See [this post](https://stackoverflow.com/questions/26252591/mac-os-x-and-multiple-java-versions).
+Other products have newer dependencies. If you must use Java 8, then on the Mac, use `jenv` and `brew` to manage. See [this post](https://stackoverflow.com/questions/26252591/mac-os-x-and-multiple-java-versions). Also, see [this post](https://stackoverflow.com/questions/24342886/how-to-install-java-8-on-mac) for Java 8 in particular.
 
 ```bash
 brew install jenv
