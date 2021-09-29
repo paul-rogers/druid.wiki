@@ -2,7 +2,7 @@
 
 Druid officially uses Java 8. However, developers have found that everything except a few extensions work well with Java 11.
 
-Other products have newer dependencies. If you must use Java 8, then on the Mac, use `jenv` and `brew` to manage. See [this post](https://stackoverflow.com/questions/26252591/mac-os-x-and-multiple-java-versions). Also, see [this post](https://stackoverflow.com/questions/24342886/how-to-install-java-8-on-mac) for Java 8 in particular.
+Other products have newer dependencies. If you must use Java 8, then on the Mac, use [`jenv`](https://www.jenv.be/) and [`brew`](https://brew.sh/) to manage. See [this post](https://stackoverflow.com/questions/26252591/mac-os-x-and-multiple-java-versions). Also, see [this post](https://stackoverflow.com/questions/24342886/how-to-install-java-8-on-mac) for Java 8 in particular.
 
 ```bash
 brew install jenv
@@ -40,7 +40,7 @@ alias druid-quick="mvn -T 8 -DskipTests -Dforbiddenapis.skip=true -Dcheckstyle.s
 
 ## Standalone Launch
 
-See the [documentation](https://druid.apache.org/docs/latest/tutorials/index.html#requirements).
+See the [documentation](https://druid.apache.org/docs/latest/tutorials/index.html).
 
 Create a directory for the Druid install, say `~/bin`.
 
