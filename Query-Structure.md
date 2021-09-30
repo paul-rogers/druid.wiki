@@ -18,7 +18,13 @@ Various classes combine to run a query. Druid is based on the idea of a defined 
 
 * `Query<Result>` with the base class `BaseQuery<Result>` - the Jackson serializable description of the query set over the wire and documented in the Druid documentation.
 * `QueryRunner<Query<Result>>` - executable form of the query which does the required processing and returns a result set.
-* `QueryRunnerFactory<Result, QueryType extends Query<Result>>` - singleton class per query type which, when given a query description, returns a query runner.
+* `QueryRunnerFactory<Result, QueryType extends Query<Result>>` - Holds the query. When given a segment, returns a query runner for that query and segment.
+* `QueryLifecycle` - Tracks the query as it executes within a service.
+* `QueryPlus<Result>` - Wrapper around the query which also includes server-side properties such as the authentication identity, response context, and a `QuerySegmentWalker`.
+* `QueryToolChest<Result, QueryType extends Query<Result>>` - Shared, service-specific implementation of the query.
+* `MapQueryToolChestWarehouse` - A global map from query type to the tool chest for that query.
+* `ResponseContext` - Response context shared by all query runners in the query runner stack (see below) and returned to the node which requested the query. Defines a known set of response values.
+* `QueryResponse` - Holds the query results and the `ResponseContext`.
 
 The simplest place to get started is with the `SegmentMetadataQuery`.
 
@@ -26,7 +32,49 @@ The simplest place to get started is with the `SegmentMetadataQuery`.
 
 The basic flow on a historical node:
 
-* Client sends a `Query` subclass to a data node.
-* Data node uses a `QueryRunnerFactory` to create one runner per segment.
+* Broker sends a `Query` subclass to a data node.
+* Message handled by `QueryResource.doPost()`
+  * Query is given as an input stream.
+  * Creates a `QueryLifecycle`
+  * Calls `readQuery` to deserialize the query, which invokes the query description constructor.
+  * Initializes the query lifecycle with the query.
+    * Rewrites the query with a context given as a `Map`
+    * Creates the shared, query-specific `QueryToolChest` which effectively maps from the description to the execution code.
+  * If debug logging is enabled, log the rewritten query.
+  * Authorize the query
+  * Call `QueryLifecycle.execute()` to execute the query
+    * Creates the `QueryPlus`
+    * Calls `QueryPlus.run()` to run the query, which immediately calls the top `QueryRunner.run()`. (See below)
+    * Creates a `QueryResponse` with the results.
+  * If the `ETAG` is set, emit logs and metrics for the query. These are for the query as a whole, separate from metrics emitted by the query runner. Also, logs the native query itself, along with query stats.
+  * JSON-serialize the results back to the caller.
+* `QueryPlus.run()` executes the query
+  * Locate the data source using `DataSourceAnalysis`: this mechanism handles nested queries, joins etc. See the Javadoc for that class for details.
+  * Obtain the segment spec. (See `DataSourceAnalysis.getBaseQuerySegmentSpec()`.)
+  * Call `MultipleSpecificSegmentSpec.lookup()` to create a query runner per segment.
+  * The above delegates to `QuerySegmentWalker` to walk the segments and create query runners.
+  * The actual implementation is in `ServerManager`, 
+  * Call `run()` on the top-most query runner. (See below)
+* (What) creates a thread to execute the query.
 * The `QueryRunner` processes each segment and returns the results as an `Iterable`
-* The data node returns the results to the client.
+
+It seems that results are accumulated in a sequence, which is bubbled back up the query runner call stack.
+
+Open questions:
+
+* Appears that if the query hits one segment, the query runs in the Jetty thread that processes the REST call. What happens if there are multiple segments?
+* Are results returned in pipeline form? Or, if we return a zillion rows, must they all be accumulated in memory?
+
+## Query Runner Stack
+
+* `CPUTimeMetricQueryRunner` - Measures CPU time taken by the child runner. Sets the `CPU_CONSUMED_NANOS` response key with the value.
+* `FinalizeResultsQueryRunner` - Applies the "post compute manipulator function".
+* `ResultMergeQueryRunner` - Merges results from multiple segments using query-specific comparison and merge functions.
+* `SpecificSegmentQueryRunner` - Catches `SegmentMissingException` from child and adds the segment to the `MISSING_SEGMENTS` response key.
+* `MetricsEmittingQueryRunner` - Computes run time. Emits the `QueryMetrics<?>` the metrics output source. 
+* `ReferenceCountingSegmentQueryRunner` - Adds reference count to the segment, handles failure of segment is not available.
+* Query-specific runner
+
+## `SegmentMetadataQuery`
+
+All work of the query is done within an anonymous inner class in `SegmentMetadataQueryRunnerFactory.createRunner()`. The actual work is well-defined: the factory is given a segment; the runner simply picks though the metadata on that segment to fill in the results.
