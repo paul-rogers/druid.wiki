@@ -26,7 +26,7 @@ The solution is to configure Eclipse to use Java 11 instead.
 ## Build Scripts
 
 ```bash
-mvn clean package -Pskip-static-checks -Pskip-tests -Dmaven.javadoc.skip=true -T1.0C
+mvn clean package -Pdist -Pskip-static-checks -Pskip-tests -Dmaven.javadoc.skip=true -T1.0C
 ```
 
 Note that, if the Java version is not 8 (is, say, 11), the above build will appear to work, but the `tar.gz` file is not produced.
