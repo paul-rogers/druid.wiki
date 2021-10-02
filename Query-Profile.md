@@ -44,7 +44,7 @@ The profile presented to the user is JSON object that can be serialized into Jav
   * Dimension: list of dimension which the query accesses
   * Measures: list of measures which the query accesses
   * Intervals: list of intervals (rounded to segment boundaries) which the query accesses
-* Execution metrics (see below)
+* Root slice (see below)
 * Attributes: open-ended map of key/value pairs to be used for any purpose and for information which does not fit above.
 
 The other fields depend on whether the query is SQL or native. If SQL:
@@ -56,6 +56,31 @@ The other fields depend on whether the query is SQL or native. If SQL:
 If native:
 
 * Native query text (if native)
+
+#### Fragments
+
+A distributed query plan consists of a set of *logical operators* that describe what is to be done. Then, a set of *physical operators* are distributed across the network to do the work. One or more physical operator is grouped in a *fragment* which executes on a node. Thus three an be many concurrent physical operators for each logical operator. In a full DAG-based engine, multiple *exchanges* shift data from one fragment to another. In Druid, the native query is roughly the equivalent of a fragment, and exchanges are limited to a single level scatter/gather process between data nodes (historical, peons) and the broker. Operators are implicit within the implementation of each native query. Here, we generalize Druid's structure into a DAG form.
+
+The first level of structure for query metrics is the *slice*. For Druid a slice is either the "Jetty thread" in the broker, or a native query on a data node. For data nodes, a slice is implemented by a set of fragments: actually worker threads that do work.
+
+A slice is called that because it contains a "slice" of the overall DAG. Again, in fully distributed system, multiple slices occur: data can flow across many exchanges during a single query. In Druid, there are two slices: the broker and a native query. Each slice contains a "sub-DAG" with its own slice-local root and leaf nodes. All slices have a *Sender* as its root. Broker slices have *Receivers* as its leaf, while data nodes have *Scans* at the leaf.
+
+Slice fields include:
+
+* Kind: root, native query kind
+* Role: broker, data node
+* Fragments: instances running on a node.
+
+Fragment fields include:
+
+* Host name: The host (and port) on which the fragment runs
+* ID: the query ID assigned to the sub-query
+* Status: succeeded or failed
+* Time
+* Rows
+* Sender: the sender operator at the root of the fragment sub-DAG
+
+#### Operators
 
 The execution metrics present the query as a set of operators, defined below. The operators include:
 
@@ -70,12 +95,6 @@ The set of operators includes:
   * Child: the operator which sends data to the sender
 * Merge: the operator which receives data from a subquery and merges it
   * Children: the list of subqueries which send data to the merge node
-* Subquery: a query executed on another node
-  * ID: the query ID assigned to the sub-query
-  * Status: succeeded or failed
-  * Data nodes: the set of data nodes to which the query is sent.
-    * Host name
-    * Sender
 * Segment metadata scan
   * Segment read time
 * Segment scan
