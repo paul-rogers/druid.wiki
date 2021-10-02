@@ -8,7 +8,7 @@ Each profile generally includes the query, the query plan and metrics about quer
 
 Druid offers blindly fast performance, but only if the system is properly tuned for the data and queries. Historically, tuning Druid was more of an art than a science because one had to observe performance, know what to look for in data and queries, know how Druid operates internally, and thus know which changes might be beneficial. Though many experts developed the necessary skills, newer users are often left with trial and error since they've not yet developed a feel for how Druid works.
 
-One way to address this issue is to make the performance drivers explicit: to show the areas that take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is likely to add new useful knowledge for the average user.
+One way to address this issue is to make the performance drivers explicit: to show the areas that take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
 
 Similarly, measuring query time is useful to tell us where we stand, but just knowing query run time does not tell us *why* the query takes that amount of time, or what we can do about it.
 
@@ -22,8 +22,6 @@ Our premise here is that if we know, at an application level, why some part of a
 Experience with query profiles in other products has shown that detailed query-level information is essential to visualizing, understanding, and improving each of the above factors.
 
 The goal here is simply to gather the required information and make it available via a new REST call. We leave it to others to add analysis, visualization or other tools on top of the basic query profile mechanism.
-
-## Sources
 
 ## Profile Design
 
@@ -140,3 +138,9 @@ A new API, `/v2/profile/<id>`, requests a profile, which is returned as JSON. Th
 * First check the profile queue. If found in the queue, force (or wait for the completion of) generation of the user profile, and remove the entry from the queue.
 * Check the disk cache for the profile.
 * Copy the disk file contents to the client.
+
+### Operation at Scale
+
+Note that this API is meant for short-term, immediate access to a query profile. In a production system, the broker should not store profiles for more than a brief time: minutes to hours. After that, to conserve resources, profiles are either deleted (because the probability of any single profile being requested drops exponentially with time), or are gathered and sent to some other system for aggregation or storage. Once the profile is removed, it is no longer available from the broker. It may be available from some other, third-party system.
+
+This does create an awkward gap in coverage: during the time that the profile is removed from the broker, before it becomes available in that third-party system. The thought is that if a user wants to profile a single query, they will run the query, then immediately (with a few minutes) request the profile from the broker. Longer term, profiles are used in the aggregate, or to diagnose issues, and so the "gap" is less of an issue.
