@@ -142,3 +142,30 @@ A new API, `/v2/profile/<id>`, requests a profile, which is returned as JSON. Th
 Note that this API is meant for short-term, immediate access to a query profile. In a production system, the broker should not store profiles for more than a brief time: minutes to hours. After that, to conserve resources, profiles are either deleted (because the probability of any single profile being requested drops exponentially with time), or are gathered and sent to some other system for aggregation or storage. Once the profile is removed, it is no longer available from the broker. It may be available from some other, third-party system.
 
 This does create an awkward gap in coverage: during the time that the profile is removed from the broker, before it becomes available in that third-party system. The thought is that if a user wants to profile a single query, they will run the query, then immediately (with a few minutes) request the profile from the broker. Longer term, profiles are used in the aggregate, or to diagnose issues, and so the "gap" is less of an issue.
+
+### Shutdown
+
+The profile queue is flushed asynchronously to ensure that that queries don't wait for the profile to be written to disk. As a result, profiles may be pending writes when the server exits. To ensure that no profiles are lost, the queue must flush all remaining profiles to disk on shutdown.
+
+## Implementation Notes
+
+`BrokerQueryResource` is the broker-specific handler for query requests. Extends `QueryResource`. Use this as the lever to create broker-specific query profile handling. Have a profile handler in the base that does nothing. Replace it in broker with one that does the fancy stuff.
+
+`BrokerServerView` appears to be the place to hold the implementation of the query profile manager.
+
+The `Graceful` interface adds a shutdown feature to handlers. Implement this on `BrokerQueryResource` to return a `Future` which will flush the profile queue.
+
+### Pre-Profile
+
+The `ResponseContext` is used to gather profile data. The context is merged automatically. To retain specific values, we use a map in which each server and segment has an entry, and we merge maps to preserve individual keys. Thus we have:
+
+```text
+ResponseContext["Fragment"] -> "Broker" | "DataNode"
+ResponseContext["HostName"] -> <host name>
+ResponseContext["PreProfile"] -> {<fragment>: {<host name>: {<segment>: <pre-profile>}}}
+ResponseContext["NativeProfile"] -> <pre-profile>
+```
+
+The `"Fragment"` and `"HostName"` values are local-only, and are filled in as they become known. To speed up access within a single native query, we cache the native query pre-profile in `"NativeProfile"`.
+
+Each native query has an associated pre-profile object which gathers stats.
