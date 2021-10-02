@@ -1,6 +1,6 @@
 # Query Profile
 
-A *query profile* is a collection of information about a single query used to diagnose performance issues for both developers and users. Query profiles are a standard feature of [Drill](https://drill.apache.org/docs/query-profiles/), [Impala](https://impala.apache.org/docs/build/html/topics/impala_explain_plan.html) ([Cloudera version](https://docs.cloudera.com/best-practices/latest/impala-performance/topics/bp-impala-query-profiles.html)) and other query tools. When aggregated, the information in the profile can show query access patterns needed to optimize performance of a cluster.
+A *query profile* is a collection of information about a single query used to diagnose performance issues for both developers and users. Query profiles are a standard feature of [Drill](https://drill.apache.org/docs/query-profiles/), [Impala](https://impala.apache.org/docs/build/html/topics/impala_explain_plan.html) ([Cloudera version](https://docs.cloudera.com/best-practices/latest/impala-performance/topics/bp-impala-query-profiles.html)), [Presto[(https://prestodb.io/docs/current/sql/explain-analyze.html) and other query tools. When aggregated, the information in the profile can show query access patterns needed to optimize performance of a cluster.
 
 Each profile generally includes the query, the query plan and metrics about query execution. Metrics are unique to each product and reflect how the product operates internally. Our goal here is to design a query profile specifically for Druid.
 
