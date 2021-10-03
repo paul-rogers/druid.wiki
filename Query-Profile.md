@@ -155,6 +155,38 @@ The profile queue is flushed asynchronously to ensure that that queries don't wa
 
 The `Graceful` interface adds a shutdown feature to handlers. Implement this on `BrokerQueryResource` to return a `Future` which will flush the profile queue.
 
+### `QueryMetrics`
+
+An existing `QueryMetrics` mechanism exists, tailored to writing data into a metrics system. The profile system
+should at least be aware of this mechanism, and might perhaps want to leverage it somehow. Perhaps the native query specific pre-profile can optionally hold the query metrics if no other information is available. This would be needed for custom extension queries.
+
+The pre-profile should sit above query metrics to avoid changing the `QueryMetrics` class. It can pull needed values from `QueryMetrics` to avoid duplication. New values would be accumulated in a custom pre-profile. A default pre-profile would serve queries that don't yet have a custom version.
+
+A typical `QueryMetrics` implementation does not retain values: it just forwards it to be emitted. So, either we need some kind of shim to capture the values, or replace writes to `QueryMetrics` with writes to the pre-profile instead, and have the pre-profile do the pass-through.
+
+The place to create the wrapper would be `DruidMetrics.makeRequestMetrics()`.
+
+Maybe:
+
+* `QueryMetricsProxy` - Wraps the metrics collector
+* `MetricsCollector` - top-level metrics interface. Replace uses of `QueryMetrics` with this one.
+* `QueryMetrics` - Query-specific instance as returned from the `QueryToolchest`.
+
+New code uses the collector, older code uses the proxy.
+
+The above is only a partial solution. `QueryMetrics` is a downward-facing class: it parses some query information itself, then calls its own methods. There is no good way to add a shim layer.
+
+At the top, we create a new `MetricsCollector` to gather the outside-focused metrics. `QueryMetrics` then implements this new interface. A shim version gathers values for use in the profile.
+
+Instead, we can create a `MetricsTranslator` which pulls information from the default implementation.
+
+* Get dimension values from `ServiceMetricEvent.Builder`.
+* Cache metric values.
+ 
+More gotchas: the metrics object appears to be created late in query execution: `QueryLifecycle.emitLogsAndMetrics()`, past the point of emitting the response trailer and past the point where most metrics could have been gathered.
+
+Yet another option: refactor the lifecycle it to collect the (fixed set of) metrics prior to footer return, then emit them using the existing mechanism in a revised `emitLogsAndMetrics()`. The gathered stats go into the pre-profile before returning the footer.
+
 ### Pre-Profile
 
 The `ResponseContext` is used to gather profile data. The context is merged automatically. To retain specific values, we use a map in which each server and segment has an entry, and we merge maps to preserve individual keys. Thus we have:
@@ -169,3 +201,10 @@ ResponseContext["NativeProfile"] -> <pre-profile>
 The `"Fragment"` and `"HostName"` values are local-only, and are filled in as they become known. To speed up access within a single native query, we cache the native query pre-profile in `"NativeProfile"`.
 
 Each native query has an associated pre-profile object which gathers stats.
+
+### Response Trailer
+
+The response trailer is currently emitted in the `QueryResource` class, in the inlined `ResponseBuilder` to emit a trailer as a subset of fields from the `ResponseContext`. A special field is added, `metrics`, which holds query specific values.
+
+It uses two classes: `MultiQueryMetricsCollector`, and `SingleQueryMetricsCollector` with a number of fixed fields. These two classes are added by Gian to collect metrics. The classes are Jackson-serialized to JSON. They are not yet widely used, however. Still, we can build on the idea.
+
