@@ -165,3 +165,45 @@ cd $DRUID_HOME
 Wait for the services to start, then use the "Services" tab in the Druid UI to ensure that all services *except* `historical` are running.
 
 Use the launch configuration created earlier to launch our historical node.
+
+## Making Changes
+
+As you change the code, you'll want to test those changes.
+
+### Single-Server Changes in IDE
+
+The easiest case is when you change a single server, say a historical. Just make the change and relaunch the server from your IDE as above. This works as long as the API does not change, or if you don't change code that runs on two servers. (Some query code runs in both the broker and data nodes.)
+
+### Multiple Servers in IDE
+
+If you change code that has to be deployed in both the historical and broker, then an easy solution is to repeat what was done above, but also comment out the broker. Relaunch the cluster. Duplicate the debug config for the historical, and change the arguments:
+
+```text
+server broker
+```
+
+Now, launch both the broker and historical within the IDE. Changes you make to common code are immediately available for testing.
+
+### Complete Rebuild
+
+The crude-but-effective way to deploy any change is to completely rebuild Druid, delete your old install directory, install a new version and reingest data. Of course, this is also painfully slow.
+
+### Rebuild, Keep Data
+
+We can refine the above by skipping the reingest step. To do this, rename the old install directory to a different name, say, `druid-old`. Install a new Druid as above. Then, copy over the required files from the old version:
+
+```bash
+export OLD_DRUID=<path to renamed old install>
+cp $OLD_DRUID/conf/supervise/single-server/micro-quickstart.conf $DRUID_HOME/conf/supervise/single-server
+mkdir $OLD_DRUID/var/druid
+mv $OLD_DRUID/var/zk $DRUID_HOME/var
+OLD_VAR_DRUID=$OLD_DRUID/var/druid
+VAR_DRUID=$DRUID_HOME/var/druid
+mkdir $DRUID_HOME/var/druid
+mv $OLD_VAR_DRUID/segments $VAR_DRUID
+mv $OLD_VAR_DRUID/segment-cache $VAR_DRUID
+mv $OLD_VAR_DRUID/task $VAR_DRUID
+mv $OLD_VAR_DRUID/metadata.db $VAR_DRUID
+```
+
+You may want to wrap the above in a script.
