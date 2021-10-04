@@ -166,6 +166,8 @@ Wait for the services to start, then use the "Services" tab in the Druid UI to e
 
 Use the launch configuration created earlier to launch our historical node.
 
+Note: be sure to launch the Druid cluster first, then the debug historical. The Druid script will fail if the historical is already running.
+
 ## Making Changes
 
 As you change the code, you'll want to test those changes.
@@ -176,13 +178,19 @@ The easiest case is when you change a single server, say a historical. Just make
 
 ### Multiple Servers in IDE
 
-If you change code that has to be deployed in both the historical and broker, then an easy solution is to repeat what was done above, but also comment out the broker. Relaunch the cluster. Duplicate the debug config for the historical, and change the arguments:
+If you change code that has to be deployed in both the historical and broker, then an easy solution is to repeat what was done above, but also comment out the broker. Relaunch the cluster. Duplicate the debug config for the historical. Change the launch name to "Broker". Change the arguments:
 
 ```text
 server broker
 ```
 
-Now, launch both the broker and historical within the IDE. Changes you make to common code are immediately available for testing.
+Then, change the class path to point to the broker configuration. Remove the `historical` directory and add:
+
+```text
+$DRUID_HOME/conf/druid/single-server/micro-quickstart/broker
+```
+
+Now, start the Druid cluster, then launch both the broker and historical within the IDE. Changes you make to common code are immediately available for testing.
 
 ### Complete Rebuild
 
