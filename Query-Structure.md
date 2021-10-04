@@ -1,10 +1,16 @@
+## Server Structure
+
+A [native query](https://druid.apache.org/docs/latest/operations/api-reference.html#queries) in Druid is just a REST "resource" (API) configured in the Jetty web server. Druid uses [Guice](https://github.com/google/guice) to wire up the components. Queries are defined by `QueryResource`, and the broker-specific query resource is `BrokerQueryResource`. Guice configuration is done in `CliBroker`.
+
 ## Query Flow
 
 According to [the documentation](https://druid.apache.org/docs/latest/querying/querying.html): "Druid's native query language is JSON over HTTP." So, our focus here are native queries. The [basic flow](https://druid.apache.org/docs/latest/querying/query-execution.html) is:
 
-* Queries arrive at the broker which [distributes queries by segment to data nodes](https://druid.apache.org/docs/latest/querying/querying.html).
+* Queries arrive at the broker at the [`/druid/v2`](https://druid.apache.org/docs/latest/operations/api-reference.html#queries) endpoint which [distributes queries by segment to data nodes](https://druid.apache.org/docs/latest/querying/querying.html).
 * Data nodes (historical, middleManager) run the query (one per segment)?
 * Broker merges results.
+
+Interestingly, the same Jetty handler serves both broker and data node queries. 
 
 ## Native Queries
 
@@ -74,6 +80,25 @@ Open questions:
 * `MetricsEmittingQueryRunner` - Computes run time. Emits the `QueryMetrics<?>` the metrics output source. 
 * `ReferenceCountingSegmentQueryRunner` - Adds reference count to the segment, handles failure of segment is not available.
 * Query-specific runner
+
+## `QueryToolChest`
+
+A query toolbox is a `Query`, but one with implementation details added such as:
+
+* Merge results, including functions for aggregation
+* Create query metrics
+* Caching strategy
+* Filters
+
+This class appears to be a form of "fixed DAG": the query perhaps goes though a known set of operations, with the tool chest providing the implementation for each operator. Thus, there is no overall query executor provided here; perhaps that executor is assumed and shared?
+
+## `QueryMetrics`
+
+The query metrics class is a bit of a kitchen sink: its job is to provide information about the query (such as whether it has filters) and also to accept metrics about query execution (such as the number of bytes written.) The one task seems query-specific, the other seems emitter-specific.
+
+The class provides a number of methods, such as `numDimensions()` which have to be called from within the implementation itself, typically from `query()`. In other cases, information is passed into the query from outside.
+
+The metrics instance is created at multiple times. One time is in `QueryPlus.withQueryMetrics()`, while another time is in `QueryLifecycle.emitLogsAndMetrics()`. It seems that this idea was added later in the development cycle and is kind of hacked in.
 
 ## `SegmentMetadataQuery`
 
