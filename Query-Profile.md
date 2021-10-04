@@ -422,3 +422,22 @@ While the above is clean, it will result in the change of many, many implementat
 #### Take 4
 
 Perhaps we can revive the earlier idea of placing the profile information on one of the objects passed into the runner. The `QueryPlus` didn't work out, so let's consider the `ResponseContext` instead.
+
+The (awkward) flow might be:
+
+```java
+  QueryPlus<?> queryPlus = ...
+  QueryRunner<?> runner = ...
+  ResponseContext responseContext = ...
+  runner.run(queryPlus, responseContext);
+  Stats childStats = responseContext.popStats();
+  Stats newStats = ...
+  newStats.child = childStats
+  responseContext.pushStats(newStats);
+```
+
+If no stats were pushed, we'd return a default `OpaqueOperator` object that says nothing is visible. Runners that do nothing "statsworthy" would leave the child node unchanged.
+
+The top level `QueryLifecycle` would pop the top-most operator to place as the root for that fragment.
+
+Still ugly. But, since we've already greatly mucked about with the `ResponseContext` with no harm done, this one might actually work.
