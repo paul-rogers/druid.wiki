@@ -222,3 +222,203 @@ As a result, the response context has become a bit of a kitchen sink and deserve
 * Change client code to use the set methods rather than mucking with keys.
 * Extend the set methods to also set the query profile values where needed.
 * Allow direct access to keys for extended values. Capture these values in the profile also as a map.
+
+### And Now For Something Completely Different...
+
+The above tried to piggy-back on `QueryMetrics` or `ResponseContext` -- primarily because they exist. There are issues.
+
+* `QueryMetrics` is discussed above: it is too closely tied with the idea of emitting metrics to a metrics system and is not well suited to gathering metrics to build up a profile: the API is just too wrong for this task.
+* `ResponseContext` seemed a good choice. However, it is created outside of the query and so can't be query-specific. Also, it has no nuance: we can't tell which part of a query a metric is for.
+
+Part of the problem is that queries are implemented in `QueryRunner` to have no side effects: a query returns a `Sequence`, but offers no additional information. It seems that the `ResponseContext` was added to allow some additional information to leak out. That is:
+
+```java
+  Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext);
+```
+
+So, another solution is to change the `QueryRunner` API to return additional information. One thought would be to return that information from the query runner itself:
+
+```java
+  Pair<Sequence<T>, Stats> run(QueryPlus<T> queryPlus);
+```
+
+For some class `Stats` that gives us the stats we want.
+
+One issue is that existing code expects to create the `ResponseContext`. Another is that the query profile information will be available only
+on query completion. So, another idea is to create an indirection:
+
+```java
+class StatsHolder {
+  ResponseContext context;
+  Stats stats;
+}
+
+  Sequence<T> run(QueryPlus<T> queryPlus, StatsHolder stats);
+```
+
+That is, the caller creates the stats holder, fills in the context, and passes that into the query. This works, but suggests an issue: the stats really are not valid until the end of the query: we'd have to promise not to look at the `stats` field until the `Sequence` reports EOF.
+
+So, yet another approach is to explicitly get the stats at query completion:
+
+```java
+  Sequence<T> run(QueryPlus<T> queryPlus);
+  Stats gatherStats(ResponseContext context);
+```
+
+Or even:
+```java
+  Sequence<T> run(QueryPlus<T> queryPlus);
+  Stats stats();
+
+interface Stats {
+   ...
+   void populateResponse(ResponseContext context);
+   Profile profile();
+```
+
+In this case, the call to `stats()` would not be valid except when the query is completed. Or, since it may be that a query can simply be abandoned, `stats()` returns information as of that moment.
+
+In this model, the internal query code writes to a stats collector which gathers information that will eventually be put into the profile and the response context.
+
+To ease the transition, we create some shims:
+
+```java
+public interface QueryRunner<T>
+{
+  default Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext) {
+    Sequence<T> result = run(queryPlus);
+    stats().populate(responseContext)
+    return result;
+  }
+
+  default Sequence<T> run(QueryPlus<T> queryPlus)
+  {
+    return this.run(queryPlus, ResponseContext.createEmpty());
+  }
+
+  default Stats stats() ... ? Kinda stuck
+}
+```
+
+Here we need more details. The query runner runs a query, but not really. It is the outer-most wrapper, and is nested. The actual query is run within `QueryLifecycle.execute()` which calls `QueryPlus.run()` which calls `QueryRunner.run()`.
+
+Clearly, one or the other methods must be overriden.
+
+#### Take 2
+
+Druid has somewhat odd semantics: there seems to be no real implementation of a query as an operator that reads data, does work, and returns results. It seems that, instead, data is provided (somehow) to a toolchest, which creates a runner on the fly to things like merge. Either I still don't understand, or things kind of shift roles: nothing is the true "run a query". Or the true operator which knows what metrics it can meaningfully produce, nor is there a reified object that represents an operator. Operators are functions or lambdas that don't really have an identity and so no place to hold state such as stats.
+
+The `QueryPlus` might represent the whole query, but it might not know how that query is used, if there are more than one path to execute the query. Yet, we want to gather profile stats based on the execution path. Also, the `QueryPlus` is rewritten during various operations, so is not sufficiently stable to act as a stats collection point.
+
+So, it does seem that the `QueryRunner` is the right place. Perhaps we treat a runner as an operator, and the `QueryLifecycle` as the fragment.
+
+Then we have a tree:
+
+```text
+fragment: represents a QueryLifecycle
+  operator: represents a Runnable
+    operator: input. Can be a list for merge.
+```
+
+Operators can be leafs (scan), have multiple children (merge), or can host another fragment (subquery).
+
+Trivial runners return their child's stats.
+
+```java
+public interface QueryRunner<T>
+{
+  Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext);
+
+  Stats stats();
+}
+```
+
+A problem with the above is that the `QueryRunner` seems to have been designed to be a functional concept with only one method. So, lots of code would have to change to add the `stats()` method.
+
+In the first pass, we keep the response context separate. It might be held on the stats object, but we don't know all the complex interactions at the moment, so leave it be temporarily.
+
+`QueryMetrics` at the moment are on the `QueryPlus`:
+
+```java
+    final QueryPlus<T> queryWithMetrics = queryPlus.withQueryMetrics(queryToolChest);
+    final QueryMetrics<?> queryMetrics = queryWithMetrics.getQueryMetrics();
+```
+
+In this case, we pass the query metrics down into the query by using the `QueryPlus`. For the profile, we want to bubble metrics up: we want the runner which does the work to create the metrics, and to join it with any created by its children. For now, we'll leave the `QueryMetrics` in place and add a new line that gathers profile metrics.
+
+We can now separate two ideas. One is the class that holds metrics, which is specific to a runner (only? or are there lower level things?). The other is the idea of a collector to which code writes metrics. Some code may be used in multiple places so it needs an interface independent of the storage mechanism.
+
+So, eventually we'd have:
+
+* `MetricsCollector` - used by the code which produces metrics.
+* `MetricsCollectorImpl` - concrete representation, perhaps chained, which does something with the metrics: writes to metrics, to the profile, to the response context.
+* `Profile` a concrete class that gathers metrics for a specific operation.
+
+Since the `QueryPlus` kind of maintains state now, perhaps we hold part of the profile state there. The (awkward) flow might be:
+
+```java
+  QueryPlus<?> queryPlus = ...
+  QueryRunner<?> runner = ...
+  runner.run(queryPlus, responseContext);
+  Stats childStats = queryPlus.popStats();
+  Stats newStats = ...
+  newStats.child = childStats
+  queryPlus.pushStats(newStats);
+```
+
+If no stats were pushed, we'd return a default `OpaqueOperator` object that says nothing is visible. Runners that do nothing "statsworthy" would leave the child node unchanged.
+
+The top level `QueryLifecycle` would pop the top-most operator to place as the root for that fragment.
+
+Ugly. But, it might work... except that the comment for `QueryPlus` says, "An immutable composite object". The stats would be mutable and would have to be put onto the correct version of the query. The rewrites happen before calling a `QueryRunner`.
+
+#### Take 3
+
+OK, so maybe go back to the earlier idea:
+
+```java
+class QueryState {
+  ResponseContext context;
+  Stats stats;
+}
+
+  Sequence<T> run(QueryPlus<T> queryPlus, QueryState state);
+```
+
+To ease the transition, we create some shims:
+
+```java
+public interface QueryRunner<T>
+{
+  public interface OperatorStats {
+    
+  }
+  
+  public class OpaqueOperator implements OperatorStats {
+    
+  }
+  
+  public class QueryState {
+    public final ResponseContext context;
+    public OperatorStats profile;
+    
+    public QueryState(ResponseContext context) {
+      this.context = context;
+    }
+  }
+
+  default Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext) {
+    return run(queryPlus, new QueryState(responseContext));
+  }
+
+  default Sequence<T> run(QueryPlus<T> queryPlus, QueryState state) {
+    state.stats = new OpaqueOperator();
+    return run(queryPlus, state.reponseContext);
+  }
+```
+
+While the above is clean, it will result in the change of many, many implementations. Further, `QueryRunner` is marked as `@ExtensionPoint`, so changing the API will likely break third-party code which is a show-stopper.
+
+#### Take 4
+
+Perhaps we can revive the earlier idea of placing the profile information on one of the objects passed into the runner. The `QueryPlus` didn't work out, so let's consider the `ResponseContext` instead.
