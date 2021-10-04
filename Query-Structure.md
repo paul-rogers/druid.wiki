@@ -92,6 +92,23 @@ A query toolbox is a `Query`, but one with implementation details added such as:
 
 This class appears to be a form of "fixed DAG": the query perhaps goes though a known set of operations, with the tool chest providing the implementation for each operator. Thus, there is no overall query executor provided here; perhaps that executor is assumed and shared?
 
+## Subqueries
+
+A client sends queries to the broker, or to any data (queryable) node. The broker looks at the intervals to determine the set of segments required for the query. The broker then issues another, focused query to the data node with that segment. From the data node's perspective, a query is a query whether it comes from a client or the broker. So, Druid has two kinds of queries:
+
+* A (top level) query: A query sent from a client to the broker.
+* A subquery: a query that runs on a data node as requested by another Druid node (such as the broker).
+
+A subquery is such not from the perspective of the data node, but rather from the perspective of the sender: the sender is obligated to merge the results from multiple subqueries.
+
+Other query engines have different terms to avoid overloading the "query" term:
+
+* Query: a request submitted by a client. (One of the meanings of "query" in Druid.)
+* Fragment: a part of a query plan which can be distributed. (A native query produced by a SQL query, say.)
+* Slice: an instance of a fragment running on a specific node. (A "subquery" in Druid terms.)
+
+Druid nodes use the `DirectDruidClient` class to launch a subquery. This class is actually a kind of `QueryRunner<T>`, meaning it looks to the rest of Druid just like any other query runner; it just happens to send the query over the wire to another node.
+
 ## `QueryMetrics`
 
 The query metrics class is a bit of a kitchen sink: its job is to provide information about the query (such as whether it has filters) and also to accept metrics about query execution (such as the number of bytes written.) The one task seems query-specific, the other seems emitter-specific.
