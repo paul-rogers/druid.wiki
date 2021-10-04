@@ -208,3 +208,17 @@ The response trailer is currently emitted in the `QueryResource` class, in the i
 
 It uses two classes: `MultiQueryMetricsCollector`, and `SingleQueryMetricsCollector` with a number of fixed fields. These two classes are added by Gian to collect metrics. The classes are Jackson-serialized to JSON. They are not yet widely used, however. Still, we can build on the idea.
 
+### `ResponseContext`
+
+The response context appears to have evolved over time. It probably started as a set of fields to return in the header. Later, additional internal-only fields were added. Now, we add trailer-only fields.
+
+The response context operates in a scatter/gather pattern. Individual sub-queries (Druid has no good name for these) populate the context at the level of either multiple fragments or individual fragments. Then, higher levels gather and merge the individual contexts. Some of the merging is done within a process, some is done across processes.
+
+When a server exchange occurs, the context can be truncated to fit a header size limit. When that is done, information is discarded. For the profile, we want to retain all information, so we must be careful when we pull information from the response context to avoid pulling truncated information.
+
+As a result, the response context has become a bit of a kitchen sink and deserves another good refactoring. For now, we'll take a half-way step:
+
+* Add `set` method for each of the known values. The set method do the mechanics of setting the value.
+* Change client code to use the set methods rather than mucking with keys.
+* Extend the set methods to also set the query profile values where needed.
+* Allow direct access to keys for extended values. Capture these values in the profile also as a map.
