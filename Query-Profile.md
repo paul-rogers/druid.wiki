@@ -442,6 +442,20 @@ The top level `QueryLifecycle` would pop the top-most operator to place as the r
 
 Still ugly. But, since we've already greatly mucked about with the `ResponseContext` with no harm done, this one might actually work.
 
+### Take 4+
+
+Druid's query engine uses functional programming techniques heavily. At its core, a Druid query is a stack of stateless `QueryRunner` functional interfaces. Each exists only long enough to perform its action, then disappears from the stack. In many places, the `QueryRunner` is not even instantiated: it is simply used to create a lambda function which is immediately called.
+
+That is, Druid's design is to be stateless in the query execution path. Our goal here is to gather state (per-operator metrics). Hence, at the core we're going against the grain of Druid's stateless, functional design. (We will set aside the discussion of whether the functional design is better than the traditional, stateful operator design.)
+
+So, how do we capture state in a system that says that state is a bug, not a feature? The answer is that the code *already* has created chinks in the stateless armor:
+
+* The `ResponseContext` is passed into each `QueryRunner` to provide query-wide state. We noted above how we can exploit this fact to build up a tree of (simulated) operator profiles.
+* In many other cases where Druid uses functions other than a `QueryRunner`, the function is defined as a lambda, and uses closures to pass state into the function from the surrounding `QueryRunner.run()` function. An FP purist would frown on this design, but here we exploit it to pass a stateful operator profile object into a function though the closure "back door."
+* In other cases, functions are not within closures and are simply designed to be of the form `f(sequence) -> sequence` with no state. The answer here would seem to be to pass in a "holder" object that the function can use to set its internal profile object. This approach is necessary because the actual function is often passed along or looked up: multiple functions could be called. The function itself has to decide the form of the profile state it should capture. Thus, the function as to create the profile object. Since we can't change the return signature, nor use state or closures to capture the profile, we use the "holder" concept instead.
+
+The result is admittedly ugly: it is a hack on top of a design that frowns on doing what we're trying to do. But, ugly or not, it should work.
+
 ## Open Issues
 
 ## Upgrade Considerations
