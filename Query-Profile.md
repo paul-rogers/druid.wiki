@@ -458,6 +458,10 @@ The result is admittedly ugly: it is a hack on top of a design that frowns on do
 
 ## Open Issues
 
+* The client view of query execution cannot change. There may be many Druid clients in the wild; we can't break them. Thus, the response trailer must be omitted by default so that the return value continues to be an array of rows.
+* The `pydruid` client, which is managed by the Druid project, should be extended to capture the profile, to allow easier debugging and to give users a way to exploit the profile.
+* Since most clients won't capture the profile, we need some other way to capture the information. We propose a pluggable interface with two options by default: 1) don't store (or create) profiles (the default), and 2) write the profiles to a designated local directory.
+
 ## Upgrade Considerations
 
 ### Initial Profile Release
