@@ -442,7 +442,7 @@ The top level `QueryLifecycle` would pop the top-most operator to place as the r
 
 Still ugly. But, since we've already greatly mucked about with the `ResponseContext` with no harm done, this one might actually work.
 
-### Take 4+
+#### Take 4+
 
 Druid's query engine uses functional programming techniques heavily. At its core, a Druid query is a stack of stateless `QueryRunner` functional interfaces. Each exists only long enough to perform its action, then disappears from the stack. In many places, the `QueryRunner` is not even instantiated: it is simply used to create a lambda function which is immediately called.
 
