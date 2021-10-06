@@ -113,6 +113,7 @@ Eventually, the leaf-most operator is the scan query itself. In this early versi
 
 ## Open Issues
 
+* Top level should be a "fragment", with query ID. Slices are on the caller side.
 * Inconsistent fields: `rows` and `rowCount`
 * Reduce `byteCount` to `bytes`
 * Change `backPressureTimeNs` to `backPressureNs`, omit if 0.
