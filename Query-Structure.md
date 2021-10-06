@@ -73,6 +73,8 @@ Open questions:
 
 ## Query Runner Stack
 
+* `FluentQueryRunnerBuilder` - builds the stack below, but just passes through at execution time
+* `ResultLevelCachingQueryRunner` = short-circuits execution to retrieve results from the cache if available
 * `CPUTimeMetricQueryRunner` - Measures CPU time taken by the child runner. Sets the `CPU_CONSUMED_NANOS` response key with the value.
 * `FinalizeResultsQueryRunner` - Applies the "post compute manipulator function".
 * `ResultMergeQueryRunner` - Merges results from multiple segments using query-specific comparison and merge functions.
@@ -80,6 +82,10 @@ Open questions:
 * `MetricsEmittingQueryRunner` - Computes run time. Emits the `QueryMetrics<?>` the metrics output source. 
 * `ReferenceCountingSegmentQueryRunner` - Adds reference count to the segment, handles failure of segment is not available.
 * Query-specific runner
+
+## Sequences
+
+The code appears to create a collection of results on the `QueryRunner.run()` call. In fact, it creates a `Sequence` which returns results, and which has events for the first and last rows. It is those events where the actual work occurs.
 
 ## `QueryToolChest`
 
