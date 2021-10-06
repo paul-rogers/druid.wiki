@@ -2,99 +2,133 @@ The following is a very early profile version for a native scan query. See below
 
 ```json
 {
-   "queryId":"ae9d8eed-e5dd-4e2f-82a1-b86cb524e032",
-   "fragments":{
-      "localhost:8082":{
-         "host":"localhost:8082",
+   "host":"localhost:8082",
+   "service":"druid/broker",
+   "remoteAddress":"127.0.0.1",
+   "query":{
+      "queryType":"scan",
+      "dataSource":{
+         "type":"table",
+         "name":"wikiticker"
+      },
+      "intervals":{
+         "type":"LegacySegmentSpec",
+         "intervals":[
+            "2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z"
+         ]
+      },
+      "virtualColumns":[
+         
+      ],
+      "resultFormat":"list",
+      "batchSize":20480,
+      "limit":10,
+      "order":"none",
+      "filter":{
+         "type":"selector",
+         "dimension":"channel",
+         "value":"#en.wikipedia",
+         "extractionFn":"None"
+      },
+      "columns":[
+         "__time",
+         "page",
+         "delta"
+      ],
+      "legacy":"None",
+      "context":{
+         "queryId":"f2e76d4a-c831-4d0e-8bc2-c8745e9957d2"
+      },
+      "descending":false,
+      "granularity":{
+         "type":"all"
+      }
+   },
+   "startTime":1633486940124,
+   "timeNs":20578644826,
+   "rows":1,
+   "rootOperator":{
+      "kind":"receiver",
+      "timeNs":8297356980,
+      "host":"localhost:8083",
+      "url":"http://localhost:8083/druid/v2/",
+      "response":{
+         
+      },
+      "fragment":{
+         "host":"localhost:8083",
+         "service":"druid/historical",
          "remoteAddress":"127.0.0.1",
-         "startTime":1633479241196,
-         "durationMs":9336,
+         "query":{
+            "queryType":"scan",
+            "dataSource":{
+               "type":"table",
+               "name":"wikiticker"
+            },
+            "intervals":{
+               "type":"segments",
+               "segments":[
+                  {
+                     "itvl":"2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z",
+                     "ver":"2021-09-27T23:17:45.428Z",
+                     "part":0
+                  }
+               ]
+            },
+            "virtualColumns":[
+               
+            ],
+            "resultFormat":"list",
+            "batchSize":20480,
+            "limit":10,
+            "order":"none",
+            "filter":{
+               "type":"selector",
+               "dimension":"channel",
+               "value":"#en.wikipedia",
+               "extractionFn":"None"
+            },
+            "columns":[
+               "__time",
+               "page",
+               "delta"
+            ],
+            "legacy":false,
+            "context":{
+               "defaultTimeout":300000,
+               "finalize":false,
+               "maxQueuedBytes":5242880,
+               "maxScatterGatherBytes":9223372036854775807,
+               "queryFailTime":1633487240124,
+               "queryId":"f2e76d4a-c831-4d0e-8bc2-c8745e9957d2",
+               "scanOutermost":false,
+               "timeout":287728
+            },
+            "descending":false,
+            "granularity":{
+               "type":"all"
+            }
+         },
+         "startTime":1633486952415,
+         "timeNs":8263779847,
          "rows":1,
          "rootOperator":{
-            "kind":"receiver",
-            "timeNs":1076521253,
-            "subQuery":{
-               "queryType":"scan",
-               "dataSource":{
-                  "type":"table",
-                  "name":"wikiticker"
-               },
-               "intervals":{
-                  "type":"segments",
-                  "segments":[
-                     {
-                        "itvl":"2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z",
-                        "ver":"2021-09-27T23:17:45.428Z",
-                        "part":0
-                     }
-                  ]
-               },
-               "virtualColumns":[
-                  
-               ],
-               "resultFormat":"list",
-               "batchSize":20480,
-               "limit":10,
-               "order":"none",
-               "filter":{
-                  "type":"selector",
-                  "dimension":"channel",
-                  "value":"#en.wikipedia",
-                  "extractionFn":"None"
-               },
-               "columns":[
-                  "__time",
-                  "page",
-                  "delta"
-               ],
-               "legacy":false,
-               "context":{
-                  "defaultTimeout":300000,
-                  "finalize":false,
-                  "maxQueuedBytes":5242880,
-                  "maxScatterGatherBytes":9223372036854775807,
-                  "queryFailTime":1633479541197,
-                  "queryId":"ae9d8eed-e5dd-4e2f-82a1-b86cb524e032",
-                  "scanOutermost":false
-               },
-               "descending":false,
-               "granularity":{
-                  "type":"all"
-               }
-            },
-            "host":"localhost:8083",
-            "url":"http://localhost:8083/druid/v2/",
-            "response":"None",
-            "fragment":{
-               "queryId":"ae9d8eed-e5dd-4e2f-82a1-b86cb524e032",
-               "fragments":{
-                  "localhost:8083":{
-                     "host":"localhost:8083",
-                     "remoteAddress":"127.0.0.1",
-                     "startTime":1633479249457,
-                     "durationMs":1070,
-                     "rows":1,
-                     "rootOperator":{
-                        "kind":"segment-scan",
-                        "timeNs":0,
-                        "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
-                        "rowCount":10,
-                        "limited":false,
-                        "columnCount":3,
-                        "filtered":true,
-                        "batchSize":20480,
-                        "cursorCount":1
-                     }
-                  }
-               }
-            },
-            "succeeded":true,
-            "firstByteNs":1074997690,
-            "backPressureTimeNs":0,
+            "kind":"segment-scan",
+            "timeNs":0,
+            "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
             "rowCount":10,
-            "byteCount":1164
+            "limited":false,
+            "columnCount":3,
+            "filtered":true,
+            "batchSize":20480,
+            "cursorCount":1
          }
-      }
+      },
+      "succeeded":true,
+      "firstByteNs":8294584770,
+      "backPressureNs":0,
+      "rows":10,
+      "byteCount":1659
    }
 }
 ```
@@ -113,18 +147,11 @@ Eventually, the leaf-most operator is the scan query itself. In this early versi
 
 ## Open Issues
 
-* Top level should be a "fragment", with query ID. Slices are on the caller side.
-* Inconsistent fields: `rows` and `rowCount`
 * Reduce `byteCount` to `bytes`
-* Change `backPressureTimeNs` to `backPressureNs`, omit if 0.
 * Fragment `rows` = 1, but inner operator says 10.
 * Overall query time, bytes, rows are missing.
-* Add node type.
-* Maybe top-level fragment can be merged with query?
 * Receiver time is wrong: maybe wall clock time rather than elapsed time?
-* Move the query from the receiver to the root of the slice.
 * Prune query size: list once somewhere, list only rewrites further down.
 * Response is missing from fragment.
-* Change `fragments` to `slices`.
 * `limited` = false, but the query has a limit?
 * Change 'filtered` to 'filterCount`
