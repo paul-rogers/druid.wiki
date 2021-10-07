@@ -133,6 +133,7 @@ The following is a very early profile version for a native scan query. See below
          "rootOperator":{
             "kind":"scan-query",
             "limit":10,
+            "strategy":"concat",
             "child":{
                "kind":"segment-scan",
                "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
@@ -159,8 +160,7 @@ The following is a very early profile version for a native scan query. See below
                      ]
                   }
                ]
-            },
-            "strategy":"concat"
+            }
          }
       }
    }
