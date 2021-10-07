@@ -153,8 +153,8 @@ The following is a very early profile version for a native scan query. See below
                         {
                            "type":"index",
                            "offsetType":"AscendingTimestampCheckingOffset",
-                           "preFilterRows":0,
-                           "postFilterRows":0
+                           "preFilterRows":10,
+                           "postFilterRows":10
                         }
                      ]
                   }
