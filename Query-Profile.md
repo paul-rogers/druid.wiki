@@ -6,13 +6,21 @@ See an example profile [[here|Example Query Profile]].
 
 ## Goals
 
-Druid offers blindly fast performance, but only if the system is properly tuned for the data and queries. Historically, tuning Druid was more of an art than a science because one had to observe performance, know what to look for in data and queries, know how Druid operates internally, and thus know which changes might be beneficial. Though many experts developed the necessary skills, newer users are often left with trial and error since they've not yet developed a feel for how Druid works.
+Druid offers blindly fast performance, but only if the system is properly tuned for the data and queries. Historically, tuning Druid was more of an art than a science because we were missing critical information (what actually happens within a query). Instead, one had to observe performance, know what to look for in data and queries, know how Druid operates internally, and thus know which changes might be beneficial. Then, one could intuitively know which change to make to improve performance, try it, and repeat the cycle to verify performance, or seek further improvements. Though many experts developed the necessary skills to know what to look for, newer users are often left with trial and error since they've not yet developed a feel for how Druid works.
 
-One way to address this issue is to make the performance drivers explicit: to show the areas that take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
+One way to address this issue is to make the performance drivers explicit: to show which areas within a query take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
 
 Similarly, measuring query time is useful to tell us where we stand, but just knowing query run time does not tell us *why* the query takes that amount of time, or what we can do about it.
 
-Our premise here is that if we know, at an application level, why some part of a query takes time, then we are in a better position to make application-level changes that improves performance. Such changes typically include:
+Our premise here is that if we know, at an application level, why some part of a query takes time, then we are in a better position to make application-level changes that improves performance. For example, we want to know:
+
+* How many segments where hit? Why? (Was a query phrased in a way that Druid must search all segments, or did it have a tight time range that let Druid select a small subset of segments?)
+* Did the query make use of partitioning? Why or why not? (Ideally, most queries will have filters on the columns used for partitioning. If not, then perhaps the partitioning selection is not aligned with query usage.)
+* How many rows were scanned? (If the query scans far more rows than those returned, then it is likely that the query uses filters which Druid cannot optimize. Perhaps a new column can be added that would allow index lookup instead of scanning rows.)
+* How many rows were aggregated? (If the query scans many rows to aggregate down to a far smaller set of rows, then perhaps the aggregation should be done once at ingest time rather than for every query.)
+* And so on. Once one realizes we can ask these questions, the community will suggest many more.
+
+Such changes typically include:
 
 * Revisions to the data structure: roll-up "grain", number of dimensions, number of tables, etc.
 * Partitioning: a form of top-level indexing
@@ -21,13 +29,72 @@ Our premise here is that if we know, at an application level, why some part of a
 
 Experience with query profiles in other products has shown that detailed query-level information is essential to visualizing, understanding, and improving each of the above factors.
 
-The goal here is simply to gather the required information and make it available via a new REST call. We leave it to others to add analysis, visualization or other tools on top of the basic query profile mechanism.
+### Specific Goals
+
+Query profiles in other products are the product of many years of effort: people use the profile to answer questions, realize something is missing, and modify the code to capture that information. We cannot hope to compress all that learning into this single project. So, we have more modest goals.
+
+* Define the basic query profile structure, and gather metrics for some of the most basic query operations as a proof-of-concept.
+* Provide a mechanism to transfer summary information about a query from the data node to the Broker, or from the Broker to the client. This builds on a "response trailer" mechanism which Gian prototyped.
+* Since most clients won't know what to make of a query profile, provide a way for the Broker to persist profiles. This project will persist profiles on local disk, but will provide an extension point to add mechanisms to write profiles to a log collection system or other destination.
+* A typical usage pattern is to run a SQL query from some favorite query tool, then inspect the results. So, this project will also offer a new REST call that can retrieve a profile, given a query ID, from the local profile storage.
+
+We leave it later projects to add metrics for the wide range of query operations that Druid provides. We also defer to others to add analysis, visualization or other tools on top of the basic query profile mechanism.
 
 ## Profile Design
 
-Druid is a distributed system that offers queries as one of its services. As with any good REST API: each API call does one thing well. Thus, Druid has a collection of native queries, each of which does one kind of operation. Druid also offers a SQL layer that converts SQL queries into one of the native Druid queries. As a result, Druid does not use the classic "DAG"-based query execution model, but rather a series of RPC calls, each of which does an entire query, but with a fixed set of query-related operations.
+Druid is a distributed system that offers queries as one of its services. As with any good REST API: each API call does one thing well. Thus, Druid has a collection of native queries, each of which does one kind of operation. Druid also offers a SQL layer that converts SQL queries into one of the native Druid queries.
 
-A typical query profile uses the DAG structure to organize data. The Drill page linked above shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. Since Druid has a different model, the profile will be structured differently. Though Druid does not make a query DAG explicit, the Druid code implicitly operates as a set of steps which form a kind of "hard-coded DAG." For this reason, we will gather metrics according to the native query structure, but present them in the query profile in the form of a DAG. One advantage of such a structure is that the DAG for a query is determined by the query, and is fairly stable, while the native query implementation is subject to constant revision to increase performance. Thus, a DAG structure allows the profile to change more slowly than the actual code.
+A Druid query has two main parts. At the top level are a set of REST RPC calls that scatter the query across data nodes. Within each node, Druid executes queries using a unique functional design that combines query planning and execution in a set of (mostly) stateless functions.
+
+A typical query profile uses the DAG structure to organize data. The DAG is made up of "operators" where each typically corresponds to one of the well-known "relational operators" from relational database theory: scan, filter, join, sort, union, etc. Since most query engines use such a DAG for query execution, the profile simply mimics the execution structure.
+
+Since Druid is based on a functional programming (FP) model, not a DAG model, our first challenge is to decide how to structure the Druid query profile. Once choice is to mimic the Druid call structure, perhaps reporting statistics for each `QueryRunner.run()` function. (A  Druid query is simply a chain of calls to a large variety of these methods.) However, a closer inspection reveals that the `QueryRunner.run()` method is more like a `QueryPlanner.plan()` method: each builds up the actual execution mechanism. There are more runners than there are execution steps. The runners represent the specific way that Druid is coded, not an essential description of the steps required to execute the query.
+
+Instead, we want to focus on cost drivers: the actual steps (transforms) that take time. In Druid, these are represented using a Guava `Sequence` with a large number of additional components add via various ad-hoc mechanisms. As it turns out, each time Druid creates a new `Sequence` more-or-less maps to a transform: the only reason to create a new sequence is to merge, filter, sort or otherwise transform data from the input sequence. Thus, `Sequences` are closer to the level at which we want to gather detailed statistics.
+
+Still, a `Sequence` is a data delivery vehicle. Our interest is in the actual transform, which sits outside the sequence. In Druid, such transforms are not reified (that is, represented as objects). Instead, they are represented by a series of lambda functions created with the `QueryRunner.run()` call but executed as the `Sequence` is read. These transforms have no name in Driud, they are just bits of code. Yet, these are what we want to instrument, so we'll call them (virtual) operators.
+
+By making this move, we are now in a position to leverage the operator structure typical of a query profile. The profile is thus a tree (DAG) of (virtual) operators, each of which represents a bit of code in Druid that creates or transforms a `Sequence` as defined in some `QueryRunner.run()` method. The unusual details of Druid's execution are abstracted into patterns that are familiar (and relevant) to a data engineer who knows how queries typically work in Drill, Impala, Presto/Trino, Spark, Flink, etc. One advantage of such a structure is that the DAG for a query is determined by the query, and is fairly stable, while the native query implementation is subject to constant revision to increase performance. Thus, a DAG structure allows the profile to change more slowly than the actual code.
+
+The [Drill page linked above](https://drill.apache.org/docs/query-profiles/) shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. This project will not provide such a visualization. However, the visualization comes from a JSON-structured profile organized by operator as shown above. The goal here is to provide a similar profile for Druid.
+
+## Profile Structure
+
+The profile is structured at three levels: *query*, *fragments* and *operators*.
+
+First, we have to understand a bit about how Druid queries operate in the large. A query arrives (typically) at a Broker (perhaps via the Router). If the query is SQL, the Broker translates the SQL into one or more native queries. If the query is already native, then we skip the SQL step. The Broker then determines the data nodes which hold data for that query, rewrites the query specifically for each node, and scatters the query to each data node. The data node then receives the query and does the necessary work. The key fact to notice is that the client could send a native query directly to a data node: there is no real difference between the internal query execution path for the broker and data nodes.
+
+We map this unusual structure into typical distributed-system concepts. First, the point of entry into Druid is the (client) *query*: the query as sent from the client. This could be a SQL query, a native query sent to the Broker from a client, or a native query sent from the client to a specific data node. The query profile represents the "query" as a whole.
+
+As explained above, Druid uses a scatter-gather pattern to execute a query. This is simply a simple version of the fragment structure typical of distributed engines. So, we use the term *fragment* to refer each scatter step. Thus a query (as defined here) consists of one or more *fragments*, each of which is represented by a rewritten native query executing on a data node. Note that, from the perspective of the data node, a query is a query: it does not matter if it is client query or a fragment (often called a "subquery" in Druid). The profile, however, does make this distinction: subquery is a fragment, a non-subquery is a client query.
+
+Then, as explained earlier, we map Druid's functional programming based query engine into a set of *operators*, where each operator represents a point in the execution where data is read, or one sequence of results is transformed into another.
+
+This gives the following structure:
+
+* query (as submitted by the client)
+  * fragments (the scatter stage)
+    * operators (the transforms within the query)
+
+The actual structure is bit more subtle. The Broker does not simply issue a series of subqueries (fragments), it also combines them. As a result, the query is actually a set of Broker-side operators, one of which sends the query to a data node. Thus, the actual structure is:
+
+* query (as submitted by the client)
+  * operators (the transforms within the query)
+
+And, one of those operators is a "receiver" which handles one specific scatter/gather data node, so:
+
+* receiver operator
+  * fragment (a subquery)
+    * operators
+
+For native queries, the query and the fragment are basically the same (since the code, for the most part, handles the two cases identically.) But, for a SQL query, we have additional steps such as planning. This gives the final structure:
+
+* query (as submitted by the user)
+  * query-level information (SQL text, query plan, etc.)
+  * root fragment
+    * merge operators, etc.
+      * receiver
+        * fragment ...
 
 ### User-Visible Profile
 
