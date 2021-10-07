@@ -8,6 +8,8 @@ See an example profile [[here|Example Query Profile]].
 
 Druid offers blindly fast performance, but only if the system is properly tuned for the data and queries. Historically, tuning Druid was more of an art than a science because we were missing critical information (what actually happens within a query). Instead, one had to observe performance, know what to look for in data and queries, know how Druid operates internally, and thus know which changes might be beneficial. Then, one could intuitively know which change to make to improve performance, try it, and repeat the cycle to verify performance, or seek further improvements. Though many experts developed the necessary skills to know what to look for, newer users are often left with trial and error since they've not yet developed a feel for how Druid works.
 
+### Within-Query Visibility
+
 One way to address this issue is to make the performance drivers explicit: to show which areas within a query take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
 
 Similarly, measuring query time is useful to tell us where we stand, but just knowing query run time does not tell us *why* the query takes that amount of time, or what we can do about it.
@@ -20,7 +22,9 @@ Our premise here is that if we know, at an application level, why some part of a
 * How many rows were aggregated? (If the query scans many rows to aggregate down to a far smaller set of rows, then perhaps the aggregation should be done once at ingest time rather than for every query.)
 * And so on. Once one realizes we can ask these questions, the community will suggest many more.
 
-Such changes typically include:
+### Empower Performance Decisions
+
+Users already make use of available metrics to make decisions about how to improve performance. A suggested above, query-level details provide more precise information where before experts relied on more general signals. The result of this information is to empower the user to make performance revisions such as:
 
 * Revisions to the data structure: roll-up "grain", number of dimensions, number of tables, etc.
 * Partitioning: a form of top-level indexing
@@ -42,25 +46,43 @@ We leave it later projects to add metrics for the wide range of query operations
 
 ## Profile Design
 
+The profile is intended for users, and provides information that can drive performance decisions. The profile preserves the essence of query execution, while abstracting away those implementation details which are not relevant to user decisions. Rather than reinvent the profile, we start with knowledge of what has worked well in the products mentioned above. For example, the [Drill page linked above](https://drill.apache.org/docs/query-profiles/) shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. This project will not provide such a visualization. However, the visualization comes from a JSON-structured profile organized by operator as shown above. The goal here is to provide a similar profile for Druid.
+
+The profile must capture three essential levels of information:
+
+* The (user submitted) query as a whole, especially for SQL queries where a planning step converts the SQL query to a native query.
+* The scatter/gather model used to distribute the query.
+* The detailed transformations of the data needed to implement the query. Since these transformations are the primary cost drivers, we want to provide visibility into these operations.
+
+### The Druid Query Engine
+
 Druid is a distributed system that offers queries as one of its services. As with any good REST API: each API call does one thing well. Thus, Druid has a collection of native queries, each of which does one kind of operation. Druid also offers a SQL layer that converts SQL queries into one of the native Druid queries.
 
 A Druid query has two main parts. At the top level are a set of REST RPC calls that scatter the query across data nodes. Within each node, Druid executes queries using a unique functional design that combines query planning and execution in a set of (mostly) stateless functions.
 
-A typical query profile uses the DAG structure to organize data. The DAG is made up of "operators" where each typically corresponds to one of the well-known "relational operators" from relational database theory: scan, filter, join, sort, union, etc. Since most query engines use such a DAG for query execution, the profile simply mimics the execution structure.
+A typical distributed query plan consists of a set of *logical operators* that *describe* what is to be done. Each logical operator typically corresponds to one of the well-known "relational operators" from relational database theory: scan, filter, join, sort, union, etc. Then, a set of *physical operators* are distributed across the network to do the *actual* work. One or more physical operators are grouped in a *fragment* which executes on a node. Thus three an be many concurrent physical operators for each logical operator. In a full DAG-based engine, multiple *exchanges* shift data from one fragment to another. 
 
-Since Druid is based on a functional programming (FP) model, not a DAG model, our first challenge is to decide how to structure the Druid query profile. Once choice is to mimic the Druid call structure, perhaps reporting statistics for each `QueryRunner.run()` function. (A  Druid query is simply a chain of calls to a large variety of these methods.) However, a closer inspection reveals that the `QueryRunner.run()` method is more like a `QueryPlanner.plan()` method: each builds up the actual execution mechanism. There are more runners than there are execution steps. The runners represent the specific way that Druid is coded, not an essential description of the steps required to execute the query.
+A typical query profile mimics this DAG structure to organize performance data for a query. The profile is also a DAG made up of fragments and operators, with performance metrics for each.
 
-Instead, we want to focus on cost drivers: the actual steps (transforms) that take time. In Druid, these are represented using a Guava `Sequence` with a large number of additional components add via various ad-hoc mechanisms. As it turns out, each time Druid creates a new `Sequence` more-or-less maps to a transform: the only reason to create a new sequence is to merge, filter, sort or otherwise transform data from the input sequence. Thus, `Sequences` are closer to the level at which we want to gather detailed statistics.
+### Mapping from Druid's Functional Programming Engine to Query Structure
+
+In Druid, the native query is roughly the equivalent of a fragment, and exchanges are limited to a single level scatter/gather process between data nodes (historical, peons) and the broker.
+
+Operators are implicit within the implementation of each native query. Druid's query engine is based on a functional programming (FP) model, not a DAG model. So our first challenge is to decide how to structure the Druid query profile. Once choice is to mimic the Druid call structure, perhaps reporting statistics for each `QueryRunner.run()` function. (A  Druid query is simply a chain of calls to a large variety of these methods.) That is, perhaps the query profile can be structured like a frame graph with focus on the time spent in each `run()` method.
+
+However, a closer inspection reveals that the `QueryRunner.run()` method is more like a `QueryPlanner.plan()` method: each builds up the actual execution mechanism. There are more runners than there are execution steps. The runners represent the specific way that Druid is coded, not an essential description of the steps required to execute the query. The bulk of the work (transforms), occurs as side effects of requests to get the next item from a Guava `Sequence`. Thus, a flame graph will not reveal anything about the aspects of query which the user can control (data layout, query design, etc.), but will instead tell us how Druid is implemented (which is not something that the user can control.)
+
+Instead, we want to focus on cost drivers: the actual steps (transforms) that take time. In Druid, these are represented using a `Sequence` with a large number of additional components add via various ad-hoc mechanisms. As it turns out, each time Druid creates a new `Sequence` more-or-less maps to a transform: the only reason to create a new sequence is to merge, filter, sort or otherwise transform data from the input sequence. Thus, `Sequences` are closer to the level at which we want to gather detailed statistics.
 
 Still, a `Sequence` is a data delivery vehicle. Our interest is in the actual transform, which sits outside the sequence. In Druid, such transforms are not reified (that is, represented as objects). Instead, they are represented by a series of lambda functions created with the `QueryRunner.run()` call but executed as the `Sequence` is read. These transforms have no name in Driud, they are just bits of code. Yet, these are what we want to instrument, so we'll call them (virtual) operators.
 
 By making this move, we are now in a position to leverage the operator structure typical of a query profile. The profile is thus a tree (DAG) of (virtual) operators, each of which represents a bit of code in Druid that creates or transforms a `Sequence` as defined in some `QueryRunner.run()` method. The unusual details of Druid's execution are abstracted into patterns that are familiar (and relevant) to a data engineer who knows how queries typically work in Drill, Impala, Presto/Trino, Spark, Flink, etc. One advantage of such a structure is that the DAG for a query is determined by the query, and is fairly stable, while the native query implementation is subject to constant revision to increase performance. Thus, a DAG structure allows the profile to change more slowly than the actual code.
 
-The [Drill page linked above](https://drill.apache.org/docs/query-profiles/) shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. This project will not provide such a visualization. However, the visualization comes from a JSON-structured profile organized by operator as shown above. The goal here is to provide a similar profile for Druid.
-
 ## Profile Structure
 
-The profile is structured at three levels: *query*, *fragments* and *operators*.
+The profile presented to the user is JSON object that can be serialized into Java or other languages. We must define the structure of that JSON.
+
+We've said we need to show information for the three main concepts: query, scatter/gather, and transforms. We've noted we must map from Druids FP design to the essential query structure relevant to the user. This gives rise to a profile structure with three levels: *query*, *fragments* and *operators*.
 
 First, we have to understand a bit about how Druid queries operate in the large. A query arrives (typically) at a Broker (perhaps via the Router). If the query is SQL, the Broker translates the SQL into one or more native queries. If the query is already native, then we skip the SQL step. The Broker then determines the data nodes which hold data for that query, rewrites the query specifically for each node, and scatters the query to each data node. The data node then receives the query and does the necessary work. The key fact to notice is that the client could send a native query directly to a data node: there is no real difference between the internal query execution path for the broker and data nodes.
 
@@ -70,11 +92,11 @@ As explained above, Druid uses a scatter-gather pattern to execute a query. This
 
 Then, as explained earlier, we map Druid's functional programming based query engine into a set of *operators*, where each operator represents a point in the execution where data is read, or one sequence of results is transformed into another.
 
-This gives the following structure:
+This gives the following basic structure:
 
 * query (as submitted by the client)
-  * fragments (the scatter stage)
-    * operators (the transforms within the query)
+  * fragments (the scatter stage, each fragment is a subquery)
+    * operators (the transforms within the subquery)
 
 The actual structure is bit more subtle. The Broker does not simply issue a series of subqueries (fragments), it also combines them. As a result, the query is actually a set of Broker-side operators, one of which sends the query to a data node. Thus, the actual structure is:
 
@@ -89,72 +111,95 @@ And, one of those operators is a "receiver" which handles one specific scatter/g
 
 For native queries, the query and the fragment are basically the same (since the code, for the most part, handles the two cases identically.) But, for a SQL query, we have additional steps such as planning. This gives the final structure:
 
+```text
 * query (as submitted by the user)
   * query-level information (SQL text, query plan, etc.)
   * root fragment
     * merge operators, etc.
       * receiver
         * fragment ...
+          * operator ...
+            * scan (read data from a segment, etc.)
+```
 
-### User-Visible Profile
+Or, in quasi-BNF form:
 
-The profile presented to the user is JSON object that can be serialized into Java or other languages. The top-level object includes the following top-level fields:
+```text
+query: query-attribs, fragment
+fragment: fragment-attribs, operator
+operator: merge | receiver | scan | ...
+receiver: receiver-attribs, fragment
+```
 
-* Query type: Native or SQL
-* Query ID of the top-level query
-* Status: succeeded or failed.
+The set of operators depends on the specific query: a simple query may have very few operator levels, a complex query may have many.
+
+## Profile Objects
+
+With the structure defined, we can now turn to the individual objects.
+
+The set of fields listed here are conceptual: the names are descriptive and often times a we use a single entry here for things that may take multiple fields in the actual JSON. Later revisions will fine-tune this text as the detailed structure takes shape.
+
+### SQL Query
+
+TBD
+
+Possible fields:
+
 * Tables: list of tables which the query accesses
   * Kind: Kind of data source
   * Name: Name of the data source
   * Dimension: list of dimension which the query accesses
   * Measures: list of measures which the query accesses
   * Intervals: list of intervals (rounded to segment boundaries) which the query accesses
-* Root slice (see below)
-* Attributes: open-ended map of key/value pairs to be used for any purpose and for information which does not fit above.
-
-The other fields depend on whether the query is SQL or native. If SQL:
-
 * SQL query text (if SQL)
 * Has wildcard: `true` if the statement is of the form `SELECT *`, `false` if columns are listed explicitly.
 * Query plan
 
-If native:
+### Fragment - Native Query
 
-* Native query text (if native)
+When a native query arrives at a data node, we treat it as a fragment. For now, we also treat a native query as a fragment even if it arrives at the Broker.
 
-#### Fragments
+Internally, a fragment corresponds to a "Jetty thread" in a Druid service: the one that receives a query on the `/druid/v2` endpoint.
 
-A distributed query plan consists of a set of *logical operators* that describe what is to be done. Then, a set of *physical operators* are distributed across the network to do the work. One or more physical operator is grouped in a *fragment* which executes on a node. Thus three an be many concurrent physical operators for each logical operator. In a full DAG-based engine, multiple *exchanges* shift data from one fragment to another. In Druid, the native query is roughly the equivalent of a fragment, and exchanges are limited to a single level scatter/gather process between data nodes (historical, peons) and the broker. Operators are implicit within the implementation of each native query. Here, we generalize Druid's structure into a DAG form.
+The fields of the fragment object include:
 
-The first level of structure for query metrics is the *slice*. For Druid a slice is either the "Jetty thread" in the broker, or a native query on a data node. For data nodes, a slice is implemented by a set of fragments: actually worker threads that do work.
+* Node: the host name and service of the node on which the fragment ran.
+* Query: the native query, which includes the query ID and data source.
+* Status: succeeded or failed.
+* Columns: the union of all columns used anywhere within the query (retrieved, as filters, etc.)
+* Wildcard: indicates if the above list of columns comes from an explicit list, or was expanded. (Important when tracking column usage.)
+* Performance: metrics for the entire fragment such as run time, number of rows, number of bytes, etc.
+* Root operator: the top-most transform within the fragment. See below for details.
+* Attributes: open-ended map of key/value pairs to be used for any purpose and for information which does not fit above.
 
-A slice is called that because it contains a "slice" of the overall DAG. Again, in fully distributed system, multiple slices occur: data can flow across many exchanges during a single query. In Druid, there are two slices: the broker and a native query. Each slice contains a "sub-DAG" with its own slice-local root and leaf nodes. All slices have a *Sender* as its root. Broker slices have *Receivers* as its leaf, while data nodes have *Scans* at the leaf.
+The above makes the following assumptions:
 
-Slice fields include:
+* The location of the query ID within the native query is fixed, so we need not repeat that ID at the fragment level.
+* Each native query processes a single data source, so the entire query is about that one data source.
+* The data source is also at a fixed, known location in the native query, and thus need not be repeated at the fragment level.
 
-* Kind: root, native query kind
-* Role: broker, data node
-* Fragments: instances running on a node.
+Notes:
 
-Fragment fields include:
+* Is there a way to differentiate between a native query that acts as a subquery vs. one that acts as a user-provided query? If so, then we can wrap the client-provided native query in a Native Query object.
+* If so, then we need not repeat the native query in each fragment: we can list it once in the Native Query object, then only list the rewrites in each fragment (assuming we know that, say, only the intervals or other details change.)
 
-* Host name: The host (and port) on which the fragment runs
-* ID: the query ID assigned to the sub-query
-* Status: succeeded or failed
-* Time
-* Rows
-* Sender: the sender operator at the root of the fragment sub-DAG
+### Operators
 
-#### Operators
+We've said that an operator is a user-level abstraction that describes some collection of code in Druid that transforms data. We've noted that such transforms in Druid are not reified (represented as objects), but are instead simply collections of functions, closures, lambdas and other programming knick-knacks needed to perform the desired transform. Thus, the set of operators here are an attempt to identify and name the transforms. The set of operators is a design decision, nor a simple 1:1 mapping to the (non-existent) Druid operators.
 
-The execution metrics present the query as a set of operators, defined below. The operators include:
+Every operator has the following fields:
 
 * Kind: the kind of operator
 * Rows: the number of rows produced by the operator
 * Total Time: the wall-clock time for the operator and all its children
 * Time: the wall-clock time for the one operator (total time minus the total time of any children)
 
+Because of the way Druid is coded, it is *very* difficult to extract information as simple as the row count and execution time. So, we proceed on a best-effort basis: filling in those numbers that we can gather, deferring to later those that require substantial extra work to obtain.
+
 The set of operators includes:
+
+* Receiver: the operator that drives a single scatter/gather RPC call on the sender side
+
 
 * Sender: the operator which sends results to the client (top-level query) or broker (data node queries)
   * Child: the operator which sends data to the sender
@@ -177,9 +222,82 @@ The set of operators includes:
 
 A "scan" operator is one which reads data from one of Druid's several data sources. Each kind of scan has its own unique characteristics.
 
-## Data Nodes
+### Receiver
 
-Data nodes send results to the broker using the "response trailer" mechanism which Gian designed. That is, the data nodes gather metrics for a native query, and return them to the broker after the data portion of the response. The structure used within each data node is different than the above: it is an intermediate form more closely tied to the structure of the native query.
+The Broker executes a query by distributing (scattering) fragments (subqueries) to data nodes (historicals and real-time), then receiving (gathering) the results. The Broker runs fragments in parallel, each managed by a `DirectDruidClient` instance. The "receiver" operator abstracts out this structure into the part that the user cares about: what was distributed and how much data came back?
+
+Scatter/gather information can be gathered from Druid metrics by aggregating over each of the data nodes, and aggregating the `query/node/*` metrics, then assigning the results to the data nodes. (This has been prototyped in Python: doable, but not trivial.)
+
+The receiver gives the same information, but already organized by data node. This allows us to see, for example, if there is skew in response times or row counts across nodes. If there is, then perhaps we need to rebalance the cluster, add nodes, or check if some particular node is impaired.
+
+Ideally, we'd see that every data node returns about the same (small) number of rows. If a data node would return no data, then the Broker should have pruned that node using segment and partition information. If we see many data nodes returning zero rows, then perhaps we want to ensure the query has the proper time range and consider changes to partitioning.
+
+A receiver executes a fragment. That fragment appears in JSON as child of the receiver node. The receiver itself adds additional information such as the total execution time on the Broker side, any timeout errors, etc.
+
+Note that many distributed query engines pair a receiver operator on the "downstream" side of the DAG with a "sender" operator on the "upstream" side. However, in Druid, all requests are REST (request/response) based, so the HTTP response handler the "sender" role. The fragment represents an HTTP request, so we simply fold the sender concept into our definition of fragment. 
+
+### Merge, Sort, Concatenate
+
+Much of the Druid query "pipeline" (stack of FP functions that give rise to `Sequence`s) deals with combining results. Depending on the query, combinations can be of the form of:
+
+* Concatenate: simply combine the result sets one after another
+* Merge: given a set of ordered inputs, merge them to produce a combined, ordered result
+* Sort: given a set of unordered inputs, sort then merge them to produce a combined, ordered result
+
+The costs of these strategies obviously differs greatly, so the user would prefer to use concatenation if possible, else a merge, and only resort to an expensive sort if no other choice is available.
+
+We model each of these transforms as a separate operator, each with metrics relevant to that operator.
+
+Note that, at present, it is fiendishly difficult to extract times and row counts from the code that implements these operators. Solving this issue is a work in progress.
+
+### Segment Scan
+
+The power of Druid comes from the segment file structure: the ability to find data quickly using dimension indexes. Thus, a key part of the profile is to describe how well Druid was able to use these features. The kinds of information we want to gather includes:
+
+* The scan strategy: vectorized or not
+* Indexes used to prune the query
+* Number of columns retrieved
+* Ideally, the number of bytes read per column
+* Total number of rows materialized (since materialization is costly)
+* Number of rows discarded by non-indexed "pushed down" filters
+* Final number of rows returned from the scan
+* Time to do the scan
+* Ideally, I/O costs to read the segment file (time, bytes, etc.)
+
+If we understand the scan, we can tune or query or data. For example, if we see that our filters discard a large number of rows, we can ask if there is a way to convert that filter into an index lookup. For example, if we are checking a range (which requires a filter step), perhaps we can change it to a list of values (which can be resolved using an index.) If we are using a regex to find a value (which requires a filter step), then perhaps we can pull out the relevant value on ingest into another dimension so the query can do an index lookup instead. And so on.
+
+If we can see per-column details (bytes read and I/O cost), we can perhaps identify costly columns and either remove them from queries where performance is critical, or find a way to store the columns more efficiently. For example, if we are tracking web requests, and we store each URL, then we are unlikely to get much dictionary compression. If, however, the query wants just the "asset" part (web page, say), then we can tear apart the URL on ingest and store the asset separately so that we get better compression and thus lower I/O costs.
+
+Knowing the I/O costs will tell us if we have a disk bottleneck. For example, a low cost means that we have fast storage and sufficient memory that the OS can cache our segment files. A high I/O cost tells us that we are not getting much benefit from the OS file cache and we need to increase memory (or add more nodes.) A very high I/O cost may tell us that we need to upgrade the storage used for the local segment cache.
+
+## Protocol
+
+The query profile is stored as one field with the "response trailer" mechanism which Gian designed. A client can request the profile using the header field described in Gian's design. However, the response trailer changes the structure of the REST response, and no existing clients can handle that structure. (See below for the client-side solution.)
+
+On the other hand, the Broker is extended to handle the response trailer, and will request it from the data nodes. Thus, we use the response trailer mechanism to ship a fragment profile from a data node to the Broker which will assemble the fragments into the overall query profile as explained above.
+
+### Rolling Upgrades
+
+Special care must be taken to ensure rolling upgrades work.  
+
+
+The query profile builds on earlier work to add a response trailer to a query. The response trailer changes the JSON result from an array of rows to an object which contains fields for the rows and the trailer. In a Druid cluster, any node can be upgraded in any order. (Verify.) So, we must handle the potential protocol issues.
+
+One way would be to know the version of the node to which a message is sent, and only request a trailer if the node is of a version that understands trailers. However, since Druid is based on the HTTP protocol, there is no good way to learn the version ahead of time. (Is the version written into ZK when each node is registered?) Here, the software version is not helpful because the version string may differ for different vendors. Instead, we need the API version, something that Druid does not seem to support.
+
+Another approach is for the trailer to be an option, specified using a new attribute, such as the proposed HTTP header. Old servers will never include this header, so new servers will not include the trailer. New servers *will* include the header, but old servers will ignore it. Thus, even if the new server requests a trailer, an old server will return an array (without a trailer). The new server must be prepared to get an array response even if it requests a trailer.
+
+This pattern *should* allow for rolling upgrades with any combination of (new|old) &rarr; (new|old) versions.
+
+### Subsequent Releases
+
+We can expect subsequent releases to add detail to the profile as we gain experience. We may, for example, add a new `foo` field, or introduce a new operator type, or perhaps remove a no-longer-needed `bar` field. In all such cases, using JSON deserialization is problematic: receiver cannot return a changed structure unless it knows that the sender can deserialize that structure. In the extreme, this requires both the sender and receiver to be of the same version &mdash; or that the profile structure never changes.
+
+To avoid this problem, we can specify that the sender (the node that receives the trailer) should make no assumptions about the structure of the profile: only that it is some form of JSON. This can be done if the JSON is deserialized as a generic map rather than as a specific Java object.
+
+Such an approach is fine if we do not require any Druid server software to interpret the profile, only to create it. We leave interpretation to some other system: one which can handle changes in the profile details.
+
+That is, the data nodes gather metrics for a native query, and return them to the broker after the data portion of the response. The structure used within each data node is different than the above: it is an intermediate form more closely tied to the structure of the native query.
 
 As per Gian's design, the data node returns the trailer only when requested. The broker (when profiles are enabled) will request the trailer. Druid clients can also optionally request a trailer. But, by default, no trailer is sent so that behavior is backward-compatible with existing clients who work with data nodes directly.
 
@@ -535,18 +653,4 @@ The result is admittedly ugly: it is a hack on top of a design that frowns on do
 
 ### Initial Profile Release
 
-The query profile builds on earlier work to add a response trailer to a query. The response trailer changes the JSON result from an array of rows to an object which contains fields for the rows and the trailer. In a Druid cluster, any node can be upgraded in any order. (Verify.) So, we must handle the potential protocol issues.
 
-One way would be to know the version of the node to which a message is sent, and only request a trailer if the node is of a version that understands trailers. However, since Druid is based on the HTTP protocol, there is no good way to learn the version ahead of time. (Is the version written into ZK when each node is registered?) Here, the software version is not helpful because the version string may differ for different vendors. Instead, we need the API version, something that Druid does not seem to support.
-
-Another approach is for the trailer to be an option, specified using a new attribute, such as the proposed HTTP header. Old servers will never include this header, so new servers will not include the trailer. New servers *will* include the header, but old servers will ignore it. Thus, even if the new server requests a trailer, an old server will return an array (without a trailer). The new server must be prepared to get an array response even if it requests a trailer.
-
-This pattern *should* allow for rolling upgrades with any combination of (new|old) &rarr; (new|old) versions.
-
-### Subsequent Releases
-
-We can expect subsequent releases to add detail to the profile as we gain experience. We may, for example, add a new `foo` field, or introduce a new operator type, or perhaps remove a no-longer-needed `bar` field. In all such cases, using JSON deserialization is problematic: receiver cannot return a changed structure unless it knows that the sender can deserialize that structure. In the extreme, this requires both the sender and receiver to be of the same version &mdash; or that the profile structure never changes.
-
-To avoid this problem, we can specify that the sender (the node that receives the trailer) should make no assumptions about the structure of the profile: only that it is some form of JSON. This can be done if the JSON is deserialized as a generic map rather than as a specific Java object.
-
-Such an approach is fine if we do not require any Druid server software to interpret the profile, only to create it. We leave interpretation to some other system: one which can handle changes in the profile details.
