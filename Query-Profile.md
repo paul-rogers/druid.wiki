@@ -155,7 +155,7 @@ Possible fields:
 * Has wildcard: `true` if the statement is of the form `SELECT *`, `false` if columns are listed explicitly.
 * Query plan
 
-### Fragment - Native Query
+### Fragment (Native Query)
 
 When a native query arrives at a data node, we treat it as a fragment. For now, we also treat a native query as a fragment even if it arrives at the Broker.
 
@@ -270,51 +270,105 @@ If we can see per-column details (bytes read and I/O cost), we can perhaps ident
 
 Knowing the I/O costs will tell us if we have a disk bottleneck. For example, a low cost means that we have fast storage and sufficient memory that the OS can cache our segment files. A high I/O cost tells us that we are not getting much benefit from the OS file cache and we need to increase memory (or add more nodes.) A very high I/O cost may tell us that we need to upgrade the storage used for the local segment cache.
 
+### Opaque (Unknown) Operator
+
+Druid is large with many `QueryRunner` implementations. We can't expect to instrument them all in one go. Instead, we provide a fall-back. Any code path that is not yet implemented will be represented in the profile as an "unknown" operator: there is something there, we just don't know what yet (that is, that operation is opaque.)
+
 ## Protocol
 
-The query profile is stored as one field with the "response trailer" mechanism which Gian designed. A client can request the profile using the header field described in Gian's design. However, the response trailer changes the structure of the REST response, and no existing clients can handle that structure. (See below for the client-side solution.)
+The query profile builds on the he "response trailer" mechanism which Gian designed. The response trailer introduces a new request header that asks that the results be returned in the form of a JSON object that has one field for the data, and another for the trailer. The trailer is designed so that it can contain data about the query as a whole, after all data is sent, but before the HTTP request is closed. The trailer is not sent (and the original array-form of results is used instead) if the new request header is omitted.
 
-On the other hand, the Broker is extended to handle the response trailer, and will request it from the data nodes. Thus, we use the response trailer mechanism to ship a fragment profile from a data node to the Broker which will assemble the fragments into the overall query profile as explained above.
+The Broker and data nodes use this mechanism to gather metrics for a native query, and return them to the client as one of the trailer fields. The Broker is extended to handle the response trailer, and will assemble the fragments into the overall query profile as explained above. (Note: in practice, there will likely be some option to enable and disable profiles globally: there is no need to gather them if a particular site has no use for them.)
 
-### Rolling Upgrades
+### Query Clients
 
-Special care must be taken to ensure rolling upgrades work.  
+The client is a different issue. No existing client is aware of the new request header option, nor of the request trailer. Adding the trailer changes the REST JSON response from an array of rows to an object. Thus, clients must be changed if they wish to use the trailer (and thus the query profile.)
 
+However, taking a step back, it is clear that most clients wouldn't know what to do with a profile even if they received one. Your average JDBC client, BI tool, `pydruid` client, or SQL editor has no mechanism to do anything useful with a profile. Certainly some might be extended, but not all.
 
-The query profile builds on earlier work to add a response trailer to a query. The response trailer changes the JSON result from an array of rows to an object which contains fields for the rows and the trailer. In a Druid cluster, any node can be upgraded in any order. (Verify.) So, we must handle the potential protocol issues.
+Still, it is useful to allow a client to request the trailer, if only for experimentation and testing. (Indeed, given Druid's design, it would be hard to *prevent* a client from requesting the trailer.)
 
-One way would be to know the version of the node to which a message is sent, and only request a trailer if the node is of a version that understands trailers. However, since Druid is based on the HTTP protocol, there is no good way to learn the version ahead of time. (Is the version written into ZK when each node is registered?) Here, the software version is not helpful because the version string may differ for different vendors. Instead, we need the API version, something that Druid does not seem to support.
+Below we'll discuss an alternative way for the client to work with profiles.
 
-Another approach is for the trailer to be an option, specified using a new attribute, such as the proposed HTTP header. Old servers will never include this header, so new servers will not include the trailer. New servers *will* include the header, but old servers will ignore it. Thus, even if the new server requests a trailer, an old server will return an array (without a trailer). The new server must be prepared to get an array response even if it requests a trailer.
+## Rolling Upgrades
 
-This pattern *should* allow for rolling upgrades with any combination of (new|old) &rarr; (new|old) versions.
+The query profile builds on earlier work to add a response trailer to a query. The response trailer changes the JSON result from an array of rows to an object which contains fields for the rows and the trailer. This change must not impact rolling upgrades. We must handle two cases:
 
-### Subsequent Releases
+* Upgrade from pre-profile nodes to profile-enabled nodes.
+* Upgrade from one profile-enabled version to another.
 
-We can expect subsequent releases to add detail to the profile as we gain experience. We may, for example, add a new `foo` field, or introduce a new operator type, or perhaps remove a no-longer-needed `bar` field. In all such cases, using JSON deserialization is problematic: receiver cannot return a changed structure unless it knows that the sender can deserialize that structure. In the extreme, this requires both the sender and receiver to be of the same version &mdash; or that the profile structure never changes.
+This solutions below *should* allow for rolling upgrades with any combination of (new|old) &rarr; (new|old) versions.
+
+### Initial Upgrade
+
+In a Druid cluster, any node can be upgraded in any order. (Verify.) So, we must handle the potential protocol issues.
+
+As per Gian's design, the data node returns the trailer only when requested. But, by default, no trailer is sent. This becomes the basis of our initial upgrade strategy.
+
+Druid will ship with query profiles turned off. Thus, even if a data node is upgraded to one that can produce a profile, that profile will simply be discarded and not sent to the broker. This means that we can upgrade either the broker or data node first.
+
+* A newer data node will gather the profile, but will not send it unless the required request header is present. Since old brokers won't include the header, a newer data node will return the "traditional" response so that the cluster operates properly.
+* A newer broker will ship with query profiles turned off. Since the newer broker will not include the trailer-request header, we operate in the same mode as above, and so it does not matter if data nodes are older or the same version as the broker.
+* If an over-eager user upgrades the broker *and* immediately enables query profiles, then the broker will send trailer-request header, but the old data nodes will ignore it and return the traditional response. The broker must be prepared to receive this traditional response and fill in a "stub" dummy fragment for the missing profile. Once the data nodes are upgraded, then the newer, trailer response will become available, and the query profiles will contain the full fragment information for those nodes.
+
+### Subsequent Upgrades
+
+The next consideration is to upgrade from an older profile-supporting version to a newer one. In this case, the structure of the JSON objects may change: the data node may add additional fields that the receiver must handle. This is an issue if the Broker deserializes profile objects sent from data nodes: deserialization will fail if the JSON structure changes.
+
+We can expect subsequent releases to add detail to the profile as we gain experience. We may, for example, add a new `foo` field, or introduce a new operator type, or perhaps remove a no-longer-needed `bar` field. In all such cases, using JSON deserialization is problematic: the data node cannot return a changed structure unless it knows that the client can deserialize that structure. In the extreme, this requires both the sender and receiver to be of the same version &mdash; or that the profile structure never changes.
+
+One solution would be to know the version of the node to which a message is sent, and provide the profile in a form compatible with that node. Such an approach is difficult, however. First, Druid is based on the HTTP protocol, there is no good way to learn the version of request sender from a REST request. We might obtain the version from ZK instead: each node registers its version along with its identity. However, the version written into ZK would likely be the (vendor specific) software are version, not the profile JSON version. Also, Druid nodes are identified by (host, port) pairs, but the HTTP request does not include the port number.
+
+Further, the profile is likely to be complex, with fields that evolve along with the query engine implementation. Converting that information from one version to another is likely to be complex and error prone.
 
 To avoid this problem, we can specify that the sender (the node that receives the trailer) should make no assumptions about the structure of the profile: only that it is some form of JSON. This can be done if the JSON is deserialized as a generic map rather than as a specific Java object.
 
 Such an approach is fine if we do not require any Druid server software to interpret the profile, only to create it. We leave interpretation to some other system: one which can handle changes in the profile details.
 
-That is, the data nodes gather metrics for a native query, and return them to the broker after the data portion of the response. The structure used within each data node is different than the above: it is an intermediate form more closely tied to the structure of the native query.
+__*Open Issue*__: the above approach suggests that the profile contains one fragment node for each data node. This is probably fine for small systems, but may be unworkable for larger clusters. In that case, we'd want to merge the results in the Broker (just as we merge the actual data), which *does* require that the broker deserialize the returned profile JSON.
 
-As per Gian's design, the data node returns the trailer only when requested. The broker (when profiles are enabled) will request the trailer. Druid clients can also optionally request a trailer. But, by default, no trailer is sent so that behavior is backward-compatible with existing clients who work with data nodes directly.
+### Consumer Considerations
 
-## Broker
+We've just pushed version compatibility issues to the consumer of the profile. Now let's discuss the consumer's perspective.
+
+Given the two upgrade strategies, the query profile may be incomplete or inconsistent from the consumer's perspective:
+
+* A query may have missing fragments (during the initial upgrade)
+* A query may have a "top portion" (from the Broker) at a different version level than the fragments received from data nodes.
+
+Since queries are plentiful, and upgrades infrequent, the simplest consumer strategy is simply to discard such incomplete profiles.
+
+### Possible Solution: Profile Format Version Number
+
+One possible improvement is to define a profile format version number distinct from the Druid version number. We increment the number each time the format changes. The format version appears as a field within the fragment object.
+
+With this, we can easily tell if all fragments (including the top-level "root" fragment) have the same format version, and what that version is. A consumer can ignore profiles with mixed versions.
+
+In fact, the broker could help: it could discard mixed-version profiles, perhaps simply logging a message noting this decision. If the broker does the pruning, then the consumer need only consider the top-most version number, and expect that the entire profile is at that version.
+
+## Broker Profile Handling
 
 The broker manages each query and is extended to gather the response trailers from each data node. The information is merged with broker-level information to create the user form of the profile.
 
-The profile is *not* returned with the query, doing so would add unwanted complexity to the many existing Druid clients. Further, most clients would not know what to do with the profile even if they received it.
+We've noted that the profile is *not* typically returned with the query since doing so would add unwanted complexity to the many existing Druid clients. Further, most clients would not know what to do with the profile even if they received it.
 
-Instead, the broker maintains a disk-based cache of profiles. At a high level:
+Instead, the broker splits the profile from the query, and provides an extendable mechanism to consume the profiles.
 
-* The broker plans the query, scatters subqueries, gathers results and trailers
-* The broker sends data to the client, and gathers trailers into a "pre-profile" object
-* After the last data byte is sent, before closing the connection, the broker places the "pre-profile" onto an internal queue
+Apache Druid provides two mechanisms: discard and disk-based ache. The discard mechanism simply throws away the profile, and is the default choice on new installs.
+
+### Profile Disk Cache
+
+Apache Druid can make no assumptions about the users cluster other than that local storage is available. So, we offer a disk-backed profile cache similar to those provided by Drill and Impala. At a high level:
+
+* The broker runs the query, returns the data, and assembles the profile.
+* After the last data byte is sent, before closing the connection, the broker places the profile onto an internal queue
 * The broker sends the final response to the client
-* A worker thread picks up the pre-profile object, generates the user-level profile, and writes it to disk
+* A worker thread picks up the profile object and writes it to disk
 * The worker may also prune old profiles, if configured to do so.
+
+Once profiles are on disk, they can be collected by an external system, or just used in place when needed.
+
+The profile queue is flushed asynchronously to ensure that that queries don't wait for the profile to be written to disk. As a result, profiles may be pending writes when the server exits. To ensure that no profiles are lost, the queue must flush all remaining profiles to disk on shutdown.
 
 ### Profile REST API
 
@@ -330,327 +384,131 @@ Note that this API is meant for short-term, immediate access to a query profile.
 
 This does create an awkward gap in coverage: during the time that the profile is removed from the broker, before it becomes available in that third-party system. The thought is that if a user wants to profile a single query, they will run the query, then immediately (with a few minutes) request the profile from the broker. Longer term, profiles are used in the aggregate, or to diagnose issues, and so the "gap" is less of an issue.
 
-### Shutdown
+## Implementation
 
-The profile queue is flushed asynchronously to ensure that that queries don't wait for the profile to be written to disk. As a result, profiles may be pending writes when the server exits. To ensure that no profiles are lost, the queue must flush all remaining profiles to disk on shutdown.
+Details of the design are available in the [prototype branch](https://github.com/paul-rogers/druid/tree/profile). Here we discuss several higher-level design decisions.
 
-## Implementation Notes
+### Profile Objects
 
-`BrokerQueryResource` is the broker-specific handler for query requests. Extends `QueryResource`. Use this as the lever to create broker-specific query profile handling. Have a profile handler in the base that does nothing. Replace it in broker with one that does the fancy stuff.
+The query profile is made up of a set of Jackson-serializable Java objects defined in the `org.apache.druid.query.profile` package. Each is designed to be as simple as possible, using objects easily interpretable by consumers, which we assume to be in Python or third-party Java code. Fields are omitted aggressively if not set.
 
-`BrokerServerView` appears to be the place to hold the implementation of the query profile manager.
+Eventually the operator profiles may want to move into the package that defines the "operator" (that is, the bit of code where the operator profile is created.)
 
-The `Graceful` interface adds a shutdown feature to handlers. Implement this on `BrokerQueryResource` to return a `Future` which will flush the profile queue.
+### Profile Tree
 
-### `QueryMetrics`
+At query run time, the profile is built up as a tree, from the top down. The profile tree represents state, and this becomes the key implementation issue: Druid is based on a (semi-)stateless functional programming model. Our task is to find chinks in Druid's stateless FP model where we can gather the stateful profile information.
 
-An existing `QueryMetrics` mechanism exists, tailored to writing data into a metrics system. The profile system
-should at least be aware of this mechanism, and might perhaps want to leverage it somehow. Perhaps the native query specific pre-profile can optionally hold the query metrics if no other information is available. This would be needed for custom extension queries.
+### Outline of Druid Query Structure
 
-The pre-profile should sit above query metrics to avoid changing the `QueryMetrics` class. It can pull needed values from `QueryMetrics` to avoid duplication. New values would be accumulated in a custom pre-profile. A default pre-profile would serve queries that don't yet have a custom version.
+It is helpful to start with an understanding of how Druid queries operate. There are two key concepts:
 
-A typical `QueryMetrics` implementation does not retain values: it just forwards it to be emitted. So, either we need some kind of shim to capture the values, or replace writes to `QueryMetrics` with writes to the pre-profile instead, and have the pre-profile do the pass-through.
+* `QueryRunner.run()` creates an FP-style compositions of functions that "run" the query. The method takes a query and returns a `Sequence` of results. However, despite the name, this function does not actually run the query, it only creates the mechanisms that will do so.
+* Guava `Sequence` is a non-materialized collection of objects (batches of rows in Druid) that materializes objects as requested. The `Sequence` in Druid does the actual work of scanning segments, combining result sets, etc.
 
-The place to create the wrapper would be `DruidMetrics.makeRequestMetrics()`.
+Thus `QueryRunner.run()` should be thought of as "`QueryPlanner.plan()`" while `Sequence` can be thought of as an unusual form of query operator. Each request of results from a `Sequence` invokes a large number of functions which generates the data by reading data or applying a transformation to the results of other `Sequence`s. The entire assembly is meant to be stateless and opaque.
 
-Maybe:
+Most of the actual transformation code is in the form of lambda functions, anonymous inner classes, and variables provided via closures, all of which make it very difficult indeed to get at the state we want to observe.
 
-* `QueryMetricsProxy` - Wraps the metrics collector
-* `MetricsCollector` - top-level metrics interface. Replace uses of `QueryMetrics` with this one.
-* `QueryMetrics` - Query-specific instance as returned from the `QueryToolchest`.
+The most direct solution would be to modify `QueryRunner.run()` to explicitly accept (or return) the objects needed for the query profile. However, this class is marked as an API, and has many dozens of implementations, many a anonymous inner classes. Thus, the direct solution is too intrusive. We need a "back door."
 
-New code uses the collector, older code uses the proxy.
+### Back-Door State
 
-The above is only a partial solution. `QueryMetrics` is a downward-facing class: it parses some query information itself, then calls its own methods. There is no good way to add a shim layer.
+Fortunately for us, Druid has three chinks in its stateless FP armor. The first is `ResponseContext`:
 
-At the top, we create a new `MetricsCollector` to gather the outside-focused metrics. `QueryMetrics` then implements this new interface. A shim version gathers values for use in the profile.
+```java
+public interface QueryRunner<T>
+{
+  Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext);
 
-Instead, we can create a `MetricsTranslator` which pulls information from the default implementation.
+```
+The `QueryPlus` would seem like a logical candidate to gather query-level information. However, it is meant to be immutable, and is constantly rewritten down the `run()` call stack, making it a poor choice for our needs.
 
-* Get dimension values from `ServiceMetricEvent.Builder`.
-* Cache metric values.
- 
-More gotchas: the metrics object appears to be created late in query execution: `QueryLifecycle.emitLogsAndMetrics()`, past the point of emitting the response trailer and past the point where most metrics could have been gathered.
+The `ResponseContext` is primarily used to return query-level results to the client. A single instance is passed down the entire call stack. We extend it to help us build the profile tree.
 
-Yet another option: refactor the lifecycle it to collect the (fixed set of) metrics prior to footer return, then emit them using the existing mechanism in a revised `emitLogsAndMetrics()`. The gathered stats go into the pre-profile before returning the footer.
+The second is `QueryMetrics`:
 
-### Pre-Profile
 
-The `ResponseContext` is used to gather profile data. The context is merged automatically. To retain specific values, we use a map in which each server and segment has an entry, and we merge maps to preserve individual keys. Thus we have:
-
-```text
-ResponseContext["Fragment"] -> "Broker" | "DataNode"
-ResponseContext["HostName"] -> <host name>
-ResponseContext["PreProfile"] -> {<fragment>: {<host name>: {<segment>: <pre-profile>}}}
-ResponseContext["NativeProfile"] -> <pre-profile>
+```java
+public class ScanQueryEngine
+{
+  public Sequence<ScanResultValue> process(
+      final ScanQuery query,
+      final Segment segment,
+      final ResponseContext responseContext,
+      @Nullable final QueryMetrics<ScanQuery> queryMetrics
+  )
 ```
 
-The `"Fragment"` and `"HostName"` values are local-only, and are filled in as they become known. To speed up access within a single native query, we cache the native query pre-profile in `"NativeProfile"`.
+`QueryMetrics` is often passed into lower-level bits of code that don't have access to the `ResponseContext`. It is used to gather metrics sent to an external metrics system. We extend it to capture some of those metrics for the query profile, and to also build up the profile tree.
 
-Each native query has an associated pre-profile object which gathers stats.
+The third back-door is the use of closures. Druid has many functions that do not accept either of the two "back doors". In some cases we can simply extend the function signature. In other cases, the function signature is marked as part of the public API, and so we cannot extend it. Here, we exploit the fact that, in Druid code, most of those functions are created inline, so that state can "leak in" via closures. This gives a back-door way to "inject" an operator profile into a lower-level function that does not accept one of the above two stateful back-doors.
 
-### Response Trailer
-
-The response trailer is currently emitted in the `QueryResource` class, in the inlined `ResponseBuilder` to emit a trailer as a subset of fields from the `ResponseContext`. A special field is added, `metrics`, which holds query specific values.
-
-It uses two classes: `MultiQueryMetricsCollector`, and `SingleQueryMetricsCollector` with a number of fixed fields. These two classes are added by Gian to collect metrics. The classes are Jackson-serialized to JSON. They are not yet widely used, however. Still, we can build on the idea.
-
-### `ResponseContext`
+### `ResponseProfile`
 
 The response context appears to have evolved over time. It probably started as a set of fields to return in the header. Later, additional internal-only fields were added. Now, we add trailer-only fields.
 
 The response context operates in a scatter/gather pattern. Individual sub-queries (Druid has no good name for these) populate the context at the level of either multiple fragments or individual fragments. Then, higher levels gather and merge the individual contexts. Some of the merging is done within a process, some is done across processes.
 
-When a server exchange occurs, the context can be truncated to fit a header size limit. When that is done, information is discarded. For the profile, we want to retain all information, so we must be careful when we pull information from the response context to avoid pulling truncated information.
+When a server exchange occurs, the context can be truncated to fit a header size limit. When that is done, information is discarded. For the profile, we want to retain all information, so we must be careful when we pull information from the response context to avoid pulling truncated information. Because of this limitation, it turns to be clearer to *not* use response context information, but instead gather information directly into the profile objects.
 
-As a result, the response context has become a bit of a kitchen sink and deserves another good refactoring. For now, we'll take a half-way step:
+Still, the `ResponseProfile` class is the Swiss Army knife for this project. It gathers fields which are returned in the response trailer: the profile becomes one of those fields. And, since it provide one of the three stateful back-doors, we add methods to build up the operator tree.
 
-* Add `set` method for each of the known values. The set method do the mechanics of setting the value.
-* Change client code to use the set methods rather than mucking with keys.
-* Extend the set methods to also set the query profile values where needed.
-* Allow direct access to keys for extended values. Capture these values in the profile also as a map.
+Each `QueryRunnner.run()` that builds a transform also creates an instance of an operator profile designed for that transform. That profile is then passed into whatever code will do the work (via one of the other back doors). Further, the profile is then pushed onto an operator profile stack in the `ResponseProfile`.
 
-### And Now For Something Completely Different...
+Most `run()` functions turn around and call `run()` on one or more child `QueryRunner`s. In this case, those children have pushed their own operator profiles onto the stack in `ResponseContext`. So, to complete the tree, the parent `run()` method "harvests" its child profiles from the `ResponseContext` stack and places them in some slot in its own profile.
 
-The above tried to piggy-back on `QueryMetrics` or `ResponseContext` -- primarily because they exist. There are issues.
+This mechanism works as long as all the profile reads and writes to `ResponseContext` happen within a single thread. Interestingly, it does not matter if the updates to the operator profile happen in other threads as long as only one thread writes to each profile object. That is, once the profile is create in the main thread, the profile can be updated in a separate worker thread with no concurrency issues. (Profile objects are written, but never read except at the end for deserialization.)
 
-* `QueryMetrics` is discussed above: it is too closely tied with the idea of emitting metrics to a metrics system and is not well suited to gathering metrics to build up a profile: the API is just too wrong for this task.
-* `ResponseContext` seemed a good choice. However, it is created outside of the query and so can't be query-specific. Also, it has no nuance: we can't tell which part of a query a metric is for.
-
-Part of the problem is that queries are implemented in `QueryRunner` to have no side effects: a query returns a `Sequence`, but offers no additional information. It seems that the `ResponseContext` was added to allow some additional information to leak out. That is:
+The (awkward) flow is thus:
 
 ```java
-  Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext);
-```
-
-So, another solution is to change the `QueryRunner` API to return additional information. One thought would be to return that information from the query runner itself:
-
-```java
-  Pair<Sequence<T>, Stats> run(QueryPlus<T> queryPlus);
-```
-
-For some class `Stats` that gives us the stats we want.
-
-One issue is that existing code expects to create the `ResponseContext`. Another is that the query profile information will be available only
-on query completion. So, another idea is to create an indirection:
-
-```java
-class StatsHolder {
-  ResponseContext context;
-  Stats stats;
-}
-
-  Sequence<T> run(QueryPlus<T> queryPlus, StatsHolder stats);
-```
-
-That is, the caller creates the stats holder, fills in the context, and passes that into the query. This works, but suggests an issue: the stats really are not valid until the end of the query: we'd have to promise not to look at the `stats` field until the `Sequence` reports EOF.
-
-So, yet another approach is to explicitly get the stats at query completion:
-
-```java
-  Sequence<T> run(QueryPlus<T> queryPlus);
-  Stats gatherStats(ResponseContext context);
-```
-
-Or even:
-```java
-  Sequence<T> run(QueryPlus<T> queryPlus);
-  Stats stats();
-
-interface Stats {
-   ...
-   void populateResponse(ResponseContext context);
-   Profile profile();
-```
-
-In this case, the call to `stats()` would not be valid except when the query is completed. Or, since it may be that a query can simply be abandoned, `stats()` returns information as of that moment.
-
-In this model, the internal query code writes to a stats collector which gathers information that will eventually be put into the profile and the response context.
-
-To ease the transition, we create some shims:
-
-```java
-public interface QueryRunner<T>
-{
-  default Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext) {
-    Sequence<T> result = run(queryPlus);
-    stats().populate(responseContext)
-    return result;
-  }
-
-  default Sequence<T> run(QueryPlus<T> queryPlus)
-  {
-    return this.run(queryPlus, ResponseContext.createEmpty());
-  }
-
-  default Stats stats() ... ? Kinda stuck
-}
-```
-
-Here we need more details. The query runner runs a query, but not really. It is the outer-most wrapper, and is nested. The actual query is run within `QueryLifecycle.execute()` which calls `QueryPlus.run()` which calls `QueryRunner.run()`.
-
-Clearly, one or the other methods must be overriden.
-
-#### Take 2
-
-Druid has somewhat odd semantics: there seems to be no real implementation of a query as an operator that reads data, does work, and returns results. It seems that, instead, data is provided (somehow) to a toolchest, which creates a runner on the fly to things like merge. Either I still don't understand, or things kind of shift roles: nothing is the true "run a query". Or the true operator which knows what metrics it can meaningfully produce, nor is there a reified object that represents an operator. Operators are functions or lambdas that don't really have an identity and so no place to hold state such as stats.
-
-The `QueryPlus` might represent the whole query, but it might not know how that query is used, if there are more than one path to execute the query. Yet, we want to gather profile stats based on the execution path. Also, the `QueryPlus` is rewritten during various operations, so is not sufficiently stable to act as a stats collection point.
-
-So, it does seem that the `QueryRunner` is the right place. Perhaps we treat a runner as an operator, and the `QueryLifecycle` as the fragment.
-
-Then we have a tree:
-
-```text
-fragment: represents a QueryLifecycle
-  operator: represents a Runnable
-    operator: input. Can be a list for merge.
-```
-
-Operators can be leafs (scan), have multiple children (merge), or can host another fragment (subquery).
-
-Trivial runners return their child's stats.
-
-```java
-public interface QueryRunner<T>
-{
-  Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext);
-
-  Stats stats();
-}
-```
-
-A problem with the above is that the `QueryRunner` seems to have been designed to be a functional concept with only one method. So, lots of code would have to change to add the `stats()` method.
-
-In the first pass, we keep the response context separate. It might be held on the stats object, but we don't know all the complex interactions at the moment, so leave it be temporarily.
-
-`QueryMetrics` at the moment are on the `QueryPlus`:
-
-```java
-    final QueryPlus<T> queryWithMetrics = queryPlus.withQueryMetrics(queryToolChest);
-    final QueryMetrics<?> queryMetrics = queryWithMetrics.getQueryMetrics();
-```
-
-In this case, we pass the query metrics down into the query by using the `QueryPlus`. For the profile, we want to bubble metrics up: we want the runner which does the work to create the metrics, and to join it with any created by its children. For now, we'll leave the `QueryMetrics` in place and add a new line that gathers profile metrics.
-
-We can now separate two ideas. One is the class that holds metrics, which is specific to a runner (only? or are there lower level things?). The other is the idea of a collector to which code writes metrics. Some code may be used in multiple places so it needs an interface independent of the storage mechanism.
-
-So, eventually we'd have:
-
-* `MetricsCollector` - used by the code which produces metrics.
-* `MetricsCollectorImpl` - concrete representation, perhaps chained, which does something with the metrics: writes to metrics, to the profile, to the response context.
-* `Profile` a concrete class that gathers metrics for a specific operation.
-
-Since the `QueryPlus` kind of maintains state now, perhaps we hold part of the profile state there. The (awkward) flow might be:
-
-```java
-  QueryPlus<?> queryPlus = ...
-  QueryRunner<?> runner = ...
-  runner.run(queryPlus, responseContext);
-  Stats childStats = queryPlus.popStats();
-  Stats newStats = ...
-  newStats.child = childStats
-  queryPlus.pushStats(newStats);
-```
-
-If no stats were pushed, we'd return a default `OpaqueOperator` object that says nothing is visible. Runners that do nothing "statsworthy" would leave the child node unchanged.
-
-The top level `QueryLifecycle` would pop the top-most operator to place as the root for that fragment.
-
-Ugly. But, it might work... except that the comment for `QueryPlus` says, "An immutable composite object". The stats would be mutable and would have to be put onto the correct version of the query. The rewrites happen before calling a `QueryRunner`.
-
-#### Take 3
-
-OK, so maybe go back to the earlier idea:
-
-```java
-class QueryState {
-  ResponseContext context;
-  Stats stats;
-}
-
-  Sequence<T> run(QueryPlus<T> queryPlus, QueryState state);
-```
-
-To ease the transition, we create some shims:
-
-```java
-public interface QueryRunner<T>
-{
-  public interface OperatorStats {
-    
-  }
-  
-  public class OpaqueOperator implements OperatorStats {
-    
-  }
-  
-  public class QueryState {
-    public final ResponseContext context;
-    public OperatorStats profile;
-    
-    public QueryState(ResponseContext context) {
-      this.context = context;
-    }
-  }
-
-  default Sequence<T> run(QueryPlus<T> queryPlus, ResponseContext responseContext) {
-    return run(queryPlus, new QueryState(responseContext));
-  }
-
-  default Sequence<T> run(QueryPlus<T> queryPlus, QueryState state) {
-    state.stats = new OpaqueOperator();
-    return run(queryPlus, state.reponseContext);
-  }
-```
-
-While the above is clean, it will result in the change of many, many implementations. Further, `QueryRunner` is marked as `@ExtensionPoint`, so changing the API will likely break third-party code which is a show-stopper.
-
-#### Take 4
-
-Perhaps we can revive the earlier idea of placing the profile information on one of the objects passed into the runner. The `QueryPlus` didn't work out, so let's consider the `ResponseContext` instead.
-
-The (awkward) flow might be:
-
-```java
+  // Get the usual suspects inside each runner
   QueryPlus<?> queryPlus = ...
   QueryRunner<?> runner = ...
   ResponseContext responseContext = ...
+
+  // Create a profile for this operation
+  MyProfile profile = new MyProfile(...);
+  responseContext.pushProfile(profile);
+
+  // Run (really, "build") the child operation
   runner.run(queryPlus, responseContext);
-  Stats childStats = responseContext.popStats();
-  Stats newStats = ...
-  newStats.child = childStats
-  responseContext.pushStats(newStats);
+
+  // Pop the child's profile. (Also a version for multiple children)
+  profile.child = responseContext.popProfile();
+
+  // Fill in other interesting details for this operation
+  profile.something = ...
 ```
 
-If no stats were pushed, we'd return a default `OpaqueOperator` object that says nothing is visible. Runners that do nothing "statsworthy" would leave the child node unchanged.
+Runners that do nothing "statsworthy" (just build structure but don't define a transform leave the child node unchanged, and no new profile node.
 
-The top level `QueryLifecycle` would pop the top-most operator to place as the root for that fragment.
+To handle the initial state, when most code paths are not yet instrumented, a call to the `pop()` method will return the `OpaqueOperator` (see above) to mark that code path, yet still provide a structurally-valid profile.
 
-Still ugly. But, since we've already greatly mucked about with the `ResponseContext` with no harm done, this one might actually work.
+The top level `QueryLifecycle` pops the top-most operator to place as the root for that fragment.
 
-#### Take 4+
+Let's be frank: this is an ugly design. But, given the constraints of the public APIs and the (semi-)stateless FP code within Druid, it has the lone virtue of actually working to allow us to build the profile.
 
-Druid's query engine uses functional programming techniques heavily. At its core, a Druid query is a stack of stateless `QueryRunner` functional interfaces. Each exists only long enough to perform its action, then disappears from the stack. In many places, the `QueryRunner` is not even instantiated: it is simply used to create a lambda function which is immediately called.
+### `QueryMetrics`
 
-That is, Druid's design is to be stateless in the query execution path. Our goal here is to gather state (per-operator metrics). Hence, at the core we're going against the grain of Druid's stateless, functional design. (We will set aside the discussion of whether the functional design is better than the traditional, stateful operator design.)
+The `QueryMetrics` class *seems* like it should be a handy tool for gathering profile data. However, design limitations prevent that use. `QueryMetrics` is shared by all code in the query, but we want to gather per-transform metrics. The class is tailored to writing data into a metrics system: it does not gather, retain or aggregate data on its own. Context is provided by a set of dimensions, but that context does not give us per-operator visibility. It is too closely tied with the idea of emitting metrics to a metrics system and is not well suited to gathering metrics to build up a profile: the API is just too wrong for this task.
 
-So, how do we capture state in a system that says that state is a bug, not a feature? The answer is that the code *already* has created chinks in the stateless armor:
+Instead, we use `QueryMetrics` primarily as a back door to pass an operator profile back from code that has no other way to introduce state. This is done by adding the `ResponseContext` to the `QueryMetrics`. Since `QueryMetrics` is a public API, we cannot add a new method. Instead, we create wrapper classes and static methods to do the required work.
 
-* The `ResponseContext` is passed into each `QueryRunner` to provide query-wide state. We noted above how we can exploit this fact to build up a tree of (simulated) operator profiles.
-* In many other cases where Druid uses functions other than a `QueryRunner`, the function is defined as a lambda, and uses closures to pass state into the function from the surrounding `QueryRunner.run()` function. An FP purist would frown on this design, but here we exploit it to pass a stateful operator profile object into a function though the closure "back door."
-* In other cases, functions are not within closures and are simply designed to be of the form `f(sequence) -> sequence` with no state. The answer here would seem to be to pass in a "holder" object that the function can use to set its internal profile object. This approach is necessary because the actual function is often passed along or looked up: multiple functions could be called. The function itself has to decide the form of the profile state it should capture. Thus, the function as to create the profile object. Since we can't change the return signature, nor use state or closures to capture the profile, we use the "holder" concept instead.
+Further, `QueryMetrics` can be `null` if metrics are not enabled, and so is thus not available to carry the operator profile out of a function. Thus, in this case, we have a different wrapper that implements the functions we needs, but just discards values passed in to the other functions.
 
-The result is admittedly ugly: it is a hack on top of a design that frowns on doing what we're trying to do. But, ugly or not, it should work.
+Druid should have this concept anyway to void the many "if null" checks required by the current scheme. The place to create the wrapper would be `DruidMetrics.makeRequestMetrics()`. (We leave this as an exercise for later.)
+
+Another role for `QueryMetrics` is to point to places in the code where developers thought it useful to gather metrics. Though it seems we can't piggy-back on top of this class, we can add code to the same spot to gather the same data in the profile format.
+
+### `QueryResource` and `QueryLifecycle`
+
+`QueryResource` is the HTTP handler for query requests. It is extended to return the response footer if requested.
+
+`QueryLifecycle` manages the overall query and reports results. It contains most of the information needed to create the fragment profile, but is missing some information available only in the `BrokerQueryResource`.
+
+`QueryLifecycle` is revised to more cleanly manage the two existing, and two new output destination: logs, metrics and query profile and response trailer. A new `LifecycleStats` class gathers the metrics-like information and emits it to the four destinations.
 
 ## Open Issues
 
-* The client view of query execution cannot change. There may be many Druid clients in the wild; we can't break them. Thus, the response trailer must be omitted by default so that the return value continues to be an array of rows.
 * The `pydruid` client, which is managed by the Druid project, should be extended to capture the profile, to allow easier debugging and to give users a way to exploit the profile.
-* Since most clients won't capture the profile, we need some other way to capture the information. We propose a pluggable interface with two options by default: 1) don't store (or create) profiles (the default), and 2) write the profiles to a designated local directory.
-
-## Upgrade Considerations
-
-### Initial Profile Release
-
-
