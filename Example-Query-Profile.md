@@ -201,5 +201,13 @@ Druid calls the above "pre-filters" which is a bit of a misnomer. They are index
 * Response is missing from fragment.
 * `limited` = false, but the query has a limit?
 * Offset counts are 0. Gathered at the wrong time?
+* Segment rows and index rows have the same value: probably redundant: drop one.
+* Convert granularity into a string value rather than using the class name.
+* Though the code suggests multiple cursors per segment, it seems in practice there is (usually? always?) one. Clean up somehow.
+* Remove cursorCount since we list the cursors.
+* Remove the scan-query filter name since we present details within the cursor.
+* Since the limit seems to be applied at the scan-query level, indicate that in the profile.
 * Test with a filter.
 * Test with aggregates.
+* Expand to other query types.
+* In a real system, there will be many fragments. Perhaps separate out the planning-level information from the execution information, and merge planning information so we have one copy, not a copy per fragment.
