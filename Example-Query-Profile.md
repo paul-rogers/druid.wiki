@@ -37,7 +37,7 @@ The following is a very early profile version for a native scan query. See below
       ],
       "legacy":"None",
       "context":{
-         "queryId":"c5dfa8d5-3060-48df-be30-0fae30d8c4f1"
+         "queryId":"9c6c87ae-3160-4385-9d73-78862a7c206b"
       },
       "descending":false,
       "granularity":{
@@ -50,19 +50,19 @@ The following is a very early profile version for a native scan query. See below
       "delta",
       "page"
    ],
-   "startTime":1633581262394,
-   "timeNs":9580107722,
-   "cpuNs":14932000,
+   "startTime":1633902501823,
+   "timeNs":39096691282,
+   "cpuNs":6020000,
    "rows":10,
    "rootOperator":{
       "kind":"receiver",
-      "timeNs":9516055936,
+      "timeNs":39085192085,
       "host":"localhost:8083",
       "url":"http://localhost:8083/druid/v2/",
       "succeeded":true,
-      "firstByteNs":9513967758,
+      "firstByteNs":39083074257,
       "rows":10,
-      "bytes":1961,
+      "bytes":2058,
       "response":{
          
       },
@@ -110,10 +110,10 @@ The following is a very early profile version for a native scan query. See below
                "finalize":false,
                "maxQueuedBytes":5242880,
                "maxScatterGatherBytes":9223372036854775807,
-               "queryFailTime":1633581562446,
-               "queryId":"c5dfa8d5-3060-48df-be30-0fae30d8c4f1",
+               "queryFailTime":1633902801824,
+               "queryId":"9c6c87ae-3160-4385-9d73-78862a7c206b",
                "scanOutermost":false,
-               "timeout":299996
+               "timeout":299999
             },
             "descending":false,
             "granularity":{
@@ -126,9 +126,9 @@ The following is a very early profile version for a native scan query. See below
             "delta",
             "page"
          ],
-         "startTime":1633581262461,
-         "timeNs":9488650042,
-         "cpuNs":75309000,
+         "startTime":1633902501830,
+         "timeNs":39060952639,
+         "cpuNs":9845000,
          "rows":10,
          "rootOperator":{
             "kind":"scan-query",
@@ -137,19 +137,29 @@ The following is a very early profile version for a native scan query. See below
             "child":{
                "kind":"segment-scan",
                "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
-               "rowCount":10,
-               "limited":false,
+               "interval":"2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z",
                "columnCount":3,
                "filter":"SelectorFilter",
                "batchSize":20480,
                "cursorCount":1,
+               "rows":10,
                "scans":[
                   {
                      "kind":"index-scan",
                      "interval":"2015-09-12T13:00:01.344Z/2015-09-12T14:00:00.000Z",
-                     "hasPreFilter":true,
+                     "preFilters":[
+                        {
+                           "dimension":"channel",
+                           "cardinality":44,
+                           "value":"#en.wikipedia",
+                           "rows":568
+                        }
+                     ],
                      "indexRows":2073,
                      "granularity":"AllGranularity",
+                     "segmentRows":2073,
+                     "preFilteredRows":568,
+                     "bitmapTimeNs":0,
                      "cursors":[
                         {
                            "type":"index",
@@ -179,7 +189,9 @@ The receiver starts by sending a query to the remote node: that query is also li
 
 This is a scan query, so we see an (imaginary) operator for that task. The scan is made up of a set of segment scans, each of which is implemented by an index scan (only one here.) The details give us visibility into the strategies that Druid takes and some amount of information about times and row counts.
 
-(At present, the code is struggling to get the times and row counts right. Druid is not really set up to capture these metrics...)
+We then drill down further: we see that the query has a single filter (`WHERE`) clause and that Druid is able to implement this filter via an index lookup. The segment has 2073 rows. Our value of `"#en.wikipedia"` against the `channel` dimension matches 568 rows. We can see that the  there are 44 different `channel` values, so the average match should be 2073/44 = 47, but we found 568, meaning that the data is heavily skewed toward this particular value.
+
+Druid calls the above "pre-filters" which is a bit of a misnomer. They are index looks, after which the matching rows pass through filters. This query, however, has no filters. If it did, we'd see the 568 rows further reduced by the use of a filter that can't be resolved via an index. Finally, the query has a limit (equivalent of a SQL `LIMIT`) clause, so the rows are truncated to just the first 10, which is the count of rows returned by the query.
 
 ## Open Issues
 
@@ -189,3 +201,5 @@ This is a scan query, so we see an (imaginary) operator for that task. The scan 
 * Response is missing from fragment.
 * `limited` = false, but the query has a limit?
 * Offset counts are 0. Gathered at the wrong time?
+* Test with a filter.
+* Test with aggregates.
