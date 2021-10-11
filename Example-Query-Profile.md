@@ -1,4 +1,4 @@
-The following is an early profile version for a native scan query. See below for an explanation.
+The following is an early [[Query Profile]] version for a native scan query. See below for an explanation.
 
 ```json
 {
