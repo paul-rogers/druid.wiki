@@ -429,17 +429,14 @@ The second is `QueryMetrics`:
 
 
 ```java
-public class ScanQueryEngine
-{
-  public Sequence<ScanResultValue> process(
-      final ScanQuery query,
-      final Segment segment,
-      final ResponseContext responseContext,
-      @Nullable final QueryMetrics<ScanQuery> queryMetrics
+  public FilterAnalysis analyzeFilter(
+      @Nullable final Filter filter,
+      ColumnSelectorBitmapIndexSelector indexSelector,
+      @Nullable QueryMetrics queryMetrics
   )
 ```
 
-`QueryMetrics` is often passed into lower-level bits of code that don't have access to the `ResponseContext`. It is used to gather metrics sent to an external metrics system. We extend it to capture some of those metrics for the query profile, and to also build up the profile tree.
+`QueryMetrics` is often passed into lower-level bits of code that don't have access to the `ResponseContext`, such as the example above. It is used to gather metrics sent to an external metrics system. We extend it to capture some of those metrics for the query profile, and to also build up the profile tree.
 
 The third back-door is the use of closures. Druid has many functions that do not accept either of the two "back doors". In some cases we can simply extend the function signature. In other cases, the function signature is marked as part of the public API, and so we cannot extend it. Here, we exploit the fact that, in Druid code, most of those functions are created inline, so that state can "leak in" via closures. This gives a back-door way to "inject" an operator profile into a lower-level function that does not accept one of the above two stateful back-doors.
 
