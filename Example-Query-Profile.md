@@ -138,17 +138,19 @@ The following is an early [[Query Profile]] version for a native scan query. See
 
 ## Explanation
 
-The overall object represents a request received by a Broker, including the query as submitted by the client (before any Druid rewrites). Druid allows the client to provide a query ID. Here we're using the `pydruid` client which does assign an ID as we can see in the copy of the received query. Otherwise, the Broker assigns a query ID.
+The overall object represents a request received by a Broker, and the way the Broker "scattered" the query to the (one) data nodes.
 
 Druid queries are fully recursive: a Broker query is just a subquery that happens to come from a client rather than another Druid node. Since the term "query" is overloaded in Druid (it can mean a SQL query, a native query, a subquery, an internal rewritten query...), we adopt some distributed systems terms.
  
 A *fragment* is a Druid query running on one node and corresponds to Druid's HTTP request handler for queries. The *root fragment* is the node which processes a query received from the client.  (Recall that clients can, but usually don't, send queries directly to a data node.) In the typical case, the client sends the query to the Broker, and the Broker farms out the work to a set of data nodes (one in this case). Each such scattered query is a *child fragment*: a fragment that is part of a larger, overall query.
 
-Every fragment (root or child) is comprised of a series of (made up) *operators*: steps which read or transform data. On the Broker, the single operator is a "receiver": an operator which sends a request to another node and (for our purposes), receives the results. In a typical query, the Broker would also have a merge operator on top of the receiver, but here here is only one scatter node, so the Broker just uses a "concat" (concatenation) operator to "combine" the single result set.
+The root fragment gives information about the query as a whole. Here we can see the address of the client, the full query as sent by the client, and the list of all the columns which this query uses. Druid allows the client to provide a query ID. Here we're using the `pydruid` client which did assign an ID as we can see in the copy of the received query. Otherwise, the Broker assigns a query ID.
 
-The receiver starts by sending a query to the remote node. In the typical case, the query will be rewritten for each data node. To shorten the profile, we infer that the outermost fragment comes from the client (so we show the query which the client submitted), while the inner fragment is a subquery (so we show only the parts of the query which we believe to have been rewritten.)
+Every fragment (root or child) is comprised of a series of (conceptual) *operators*: steps which read or transform data. (The actual Druid code is ore complex, but we as users only care about the transform steps which Druid applied to run our query.) On the Broker, the root fragment as at least one operator: a "network receiver" which sends a request to another node and (for our purposes), receives the results. In a typical query, the Broker would also have a merge operator on top of the receiver, but here there is only one scatter node, so the Broker just uses a "concat" (concatenation) operator to "combine" the single result set.
 
-This is a scan query, so we see an operator for that task. The scan is made up of a set of segment scans, each of which is implemented by an index scan (only one here.) The details give us visibility into the strategies that Druid takes and some amount of information about times and row counts.
+The receiver sends a rewritten subquery to the remote node. To shorten the profile, the child fragment shows only the parts of the query which we believe to have been rewritten.
+
+This is a scan query, so within the child fragment we see an operator for that task. The scan is made up of a set of segment scans, each of which is implemented by an index scan (only one here.) The details give us visibility into the strategies that Druid takes and some amount of information about times and row counts.
 
 We then drill down further: we see that the query has a single filter (`WHERE`) clause and that Druid is able to implement this filter via an index lookup. The segment has 2073 rows. Our value of `"#en.wikipedia"` against the `channel` dimension matches 568 rows. We can see that the  there are 44 different `channel` values, so the average match should be 2073/44 = 47, but we found 568, meaning that the data is heavily skewed toward this particular value.
 
