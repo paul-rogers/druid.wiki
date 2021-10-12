@@ -5,6 +5,18 @@ The following is an early [[Query Profile]] version for a native scan query. See
    "host":"localhost:8082",
    "service":"druid/broker",
    "remoteAddress":"127.0.0.1",
+   "queryId":"10661caf-9514-496d-82b0-0085b807ff2f",
+   "columns":[
+      "__time",
+      "isRobot",
+      "channel",
+      "delta",
+      "page"
+   ],
+   "startTime":1634077883915,
+   "timeNs":30467811,
+   "cpuNs":2621000,
+   "rows":19,
    "query":{
       "queryType":"scan",
       "dataSource":{
@@ -14,7 +26,7 @@ The following is an early [[Query Profile]] version for a native scan query. See
       "intervals":{
          "type":"LegacySegmentSpec",
          "intervals":[
-            "2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z"
+            "2015-09-12T13:00:00.000Z/2015-09-12T15:00:00.000Z"
          ]
       },
       "virtualColumns":[
@@ -22,13 +34,30 @@ The following is an early [[Query Profile]] version for a native scan query. See
       ],
       "resultFormat":"list",
       "batchSize":20480,
-      "limit":10,
+      "limit":20,
       "order":"none",
       "filter":{
-         "type":"selector",
-         "dimension":"channel",
-         "value":"#en.wikipedia",
-         "extractionFn":"None"
+         "type":"and",
+         "fields":[
+            {
+               "type":"selector",
+               "dimension":"channel",
+               "value":"#en.wikipedia",
+               "extractionFn":"None"
+            },
+            {
+               "type":"selector",
+               "dimension":"isRobot",
+               "value":"false",
+               "extractionFn":"None"
+            },
+            {
+               "type":"regex",
+               "dimension":"page",
+               "pattern":"^User talk:D.*",
+               "extractionFn":"None"
+            }
+         ]
       },
       "columns":[
          "__time",
@@ -37,102 +66,159 @@ The following is an early [[Query Profile]] version for a native scan query. See
       ],
       "legacy":"None",
       "context":{
-         "queryId":"0875080f-804b-4f92-a650-3af16c614070"
+         "queryId":"10661caf-9514-496d-82b0-0085b807ff2f"
       },
       "descending":false,
       "granularity":{
          "type":"all"
       }
    },
-   "columns":[
-      "__time",
-      "channel",
-      "delta",
-      "page"
-   ],
-   "startTime":1633991860465,
-   "timeNs":17747029900,
-   "cpuNs":19476000,
-   "rows":10,
    "rootOperator":{
       "kind":"receiver",
-      "timeNs":17664507748,
+      "timeNs":19372101,
       "host":"localhost:8083",
       "url":"http://localhost:8083/druid/v2/",
       "succeeded":true,
-      "firstByteNs":17661906087,
-      "rows":10,
-      "bytes":1747,
+      "firstByteNs":16556821,
+      "rows":19,
+      "bytes":2685,
       "response":{
          
       },
       "fragment":{
          "host":"localhost:8083",
          "service":"druid/historical",
+         "rows":19,
+         "startTime":1634077883919,
+         "timeNs":8761566,
+         "cpuNs":11449000,
          "query":{
             "intervals":[
-               "2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z"
+               "2015-09-12T13:00:00.000Z/2015-09-12T15:00:00.000Z"
             ],
             "context":{
                "defaultTimeout":300000,
                "finalize":false,
                "maxQueuedBytes":5242880,
                "maxScatterGatherBytes":9223372036854775807,
-               "queryFailTime":1633992160531,
-               "queryId":"0875080f-804b-4f92-a650-3af16c614070",
+               "queryFailTime":1634078183915,
+               "queryId":"10661caf-9514-496d-82b0-0085b807ff2f",
                "scanOutermost":false,
-               "timeout":299996
+               "timeout":299999
             }
          },
-         "startTime":1633991860548,
-         "timeNs":128254136,
-         "cpuNs":102665000,
-         "rows":10,
          "rootOperator":{
             "kind":"scan-query",
-            "limit":10,
             "strategy":"concat",
+            "limit":20,
             "child":{
-               "kind":"segment-scan",
-               "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
-               "interval":"2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z",
-               "columnCount":3,
-               "filter":"SelectorFilter",
-               "batchSize":20480,
-               "cursorCount":1,
-               "rows":10,
-               "scans":[
+               "kind":"concat",
+               "children":[
                   {
-                     "kind":"index-scan",
-                     "interval":"2015-09-12T13:00:01.344Z/2015-09-12T14:00:00.000Z",
-                     "preFilters":[
-                        {
-                           "dimension":"channel",
-                           "cardinality":44,
-                           "value":"#en.wikipedia",
-                           "rows":568
-                        }
-                     ],
-                     "indexRows":2073,
-                     "granularity":"AllGranularity",
-                     "segmentRows":2073,
-                     "preFilteredRows":568,
-                     "bitmapTimeNs":0,
+                     "kind":"segment-scan",
+                     "segment":"wikiticker_2015-09-12T13:00:00.000Z_2015-09-12T14:00:00.000Z_2021-09-27T23:17:45.428Z",
+                     "interval":"2015-09-12T13:00:00.000Z/2015-09-12T14:00:00.000Z",
+                     "columnCount":3,
+                     "batchSize":20480,
                      "cursors":[
                         {
-                           "type":"index",
-                           "offsetType":"AscendingTimestampCheckingOffset",
-                           "preFilterRows":10,
-                           "postFilterRows":10
+                           "kind":"index-scan",
+                           "interval":"2015-09-12T13:00:01.344Z/2015-09-12T14:00:00.000Z",
+                           "indexRows":2073,
+                           "granularity":"AllGranularity",
+                           "indexFilters":[
+                              {
+                                 "kind":"bitmap",
+                                 "dimension":"channel",
+                                 "cardinality":44,
+                                 "value":"#en.wikipedia",
+                                 "rows":568
+                              },
+                              {
+                                 "kind":"bitmap",
+                                 "dimension":"isRobot",
+                                 "cardinality":2,
+                                 "value":"false",
+                                 "rows":1294
+                              },
+                              {
+                                 "kind":"RegexFilter",
+                                 "dimension":"page",
+                                 "cardinality":1958,
+                                 "value":"None",
+                                 "rows":11
+                              }
+                           ],
+                           "preFilteredRows":11,
+                           "bitmapTimeNs":1428061,
+                           "cursors":[
+                              {
+                                 "type":"index",
+                                 "offsetType":"AscendingTimestampCheckingOffset",
+                                 "preFilterRows":10,
+                                 "postFilterRows":11
+                              }
+                           ]
                         }
-                     ]
+                     ],
+                     "rows":11,
+                     "timeNs":2702604
+                  },
+                  {
+                     "kind":"segment-scan",
+                     "segment":"wikiticker_2015-09-12T14:00:00.000Z_2015-09-12T15:00:00.000Z_2021-09-27T23:17:45.428Z",
+                     "interval":"2015-09-12T14:00:00.000Z/2015-09-12T15:00:00.000Z",
+                     "columnCount":3,
+                     "batchSize":20480,
+                     "cursors":[
+                        {
+                           "kind":"index-scan",
+                           "interval":"2015-09-12T14:00:02.128Z/2015-09-12T15:00:00.000Z",
+                           "indexRows":1873,
+                           "granularity":"AllGranularity",
+                           "indexFilters":[
+                              {
+                                 "kind":"bitmap",
+                                 "dimension":"channel",
+                                 "cardinality":41,
+                                 "value":"#en.wikipedia",
+                                 "rows":503
+                              },
+                              {
+                                 "kind":"bitmap",
+                                 "dimension":"isRobot",
+                                 "cardinality":2,
+                                 "value":"false",
+                                 "rows":1232
+                              },
+                              {
+                                 "kind":"RegexFilter",
+                                 "dimension":"page",
+                                 "cardinality":1779,
+                                 "value":"None",
+                                 "rows":8
+                              }
+                           ],
+                           "preFilteredRows":8,
+                           "bitmapTimeNs":1239652,
+                           "cursors":[
+                              {
+                                 "type":"index",
+                                 "offsetType":"AscendingTimestampCheckingOffset",
+                                 "preFilterRows":7,
+                                 "postFilterRows":8
+                              }
+                           ]
+                        }
+                     ],
+                     "rows":8,
+                     "timeNs":2753382
                   }
                ]
             }
          }
       }
-   },
-   "queryId":"0875080f-804b-4f92-a650-3af16c614070"
+   }
 }
 ```
 
@@ -152,25 +238,20 @@ The receiver sends a rewritten subquery to the remote node. To shorten the profi
 
 This is a scan query, so within the child fragment we see an operator for that task. The scan is made up of a set of segment scans, each of which is implemented by an index scan (only one here.) The details give us visibility into the strategies that Druid takes and some amount of information about times and row counts.
 
-We then drill down further: we see that the query has a single filter (`WHERE`) clause and that Druid is able to implement this filter via an index lookup. The segment has 2073 rows. Our value of `"#en.wikipedia"` against the `channel` dimension matches 568 rows. We can see that the  there are 44 different `channel` values, so the average match should be 2073/44 = 47, but we found 568, meaning that the data is heavily skewed toward this particular value.
+We then drill down further: we see that the query has three filters (`WHERE`) clause and that Druid is able to implement these filter via an index lookup. The segment has 2073 rows. Our value of `"#en.wikipedia"` against the `channel` dimension matches 568 rows. We can see that the  there are 44 different `channel` values, so the average match should be 2073/44 = 47, but we found 568, meaning that the data is heavily skewed toward this particular value. We also see that the regex filter is reduced to a bitmap filter which is then union'ed with the bitmaps from the other two dimension filters to provide a "pre-filter" row count of 11 rows in one segment, 8 in another.
 
-Druid calls the above "pre-filters" which is a bit of a misnomer. They are index looks, after which the matching rows pass through filters. This query, however, has no filters. If it did, we'd see the 568 rows further reduced by the use of a filter that can't be resolved via an index. Finally, the query has a limit (equivalent of a SQL `LIMIT`) clause, so the rows are truncated to just the first 10, which is the count of rows returned by the query.
+Druid calls the above "pre-filters" which is a bit of a misnomer. They are index lookups or predicates, after which the matching rows pass through filters. This query, however, has no filters. If it did, we'd see the rows further reduced by the use of a filter that can't be resolved via an index. Finally, the query has a limit (equivalent of a SQL `LIMIT`) clause, so the rows are truncated to just the first 20, which is the count of rows returned by the query.
 
 ## Open Issues
 
-* Move the query ID to the top of the object.
 * Overall query time, bytes, rows are missing.
 * Receiver time is wrong: maybe wall clock time rather than elapsed time?
 * Response is missing from fragment.
 * `limited` = false, but the query has a limit?
 * Offset counts are 0. Gathered at the wrong time?
-* Segment rows and index rows have the same value: probably redundant: drop one.
 * Convert granularity into a string value rather than using the class name.
 * Though the code suggests multiple cursors per segment, it seems in practice there is (usually? always?) one. Clean up somehow.
-* Remove cursorCount since we list the cursors.
-* Remove the scan-query filter name since we present details within the cursor.
 * Since the limit seems to be applied at the scan-query level, indicate that in the profile.
-* Test with a filter.
 * Test with aggregates.
 * Expand to other query types.
 * In a real system, there will be many fragments. Perhaps separate out the planning-level information from the execution information, and merge planning information so we have one copy, not a copy per fragment.
