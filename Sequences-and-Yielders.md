@@ -109,3 +109,39 @@ Now, remember, the `Sequence` is just a shell: it has no actual values. So, it n
 ```
 
 The specific `Sequence` class provides an iterator "maker" (factory) that can provide an iterator over the rows. We iterate over the rows acccumulating each one. When we run out of rows, we return the accumulated result. Clearly, this works only if our goal is to accumulate all rows. Actually, we're trying to iterate over them, which the above cannot do (there is no check to see if we "yielded".)
+
+## Kinds of Sequences
+
+* `MappedSequence` is a sequence obtained by applying a function to each item in some base sequence.
+
+## Example Sequence Stack
+
+Here is the stack of sequences obtained from running a fairly simple SQL query:
+
+* MappedSequence
+* ConcatSequence
+* Mapped Sequence
+* WrappingSequence
+* BaseSequence
+
+## Other Classes
+
+A `SequenceWrapper` is some kind of wrapper around a sequence. Rather than creating a new sequence to add functionality, evidently we can wrap a sequence instead, such as replacing the base sequence's yielder with a different one. The wrapper also allows injecting code to run before and after the child sequence. This allows, for example, to measure the CPU time consumed by the base sequence. (Actually, because of the way the call stack works, this measures time up and down the sequence stack, including the CPU time needed to stream the output.)
+
+The code of often uses `Iterator` subclasses to step over records. These are often nested inside of sequences in a complicated way. The iterators themselves are often defined as anonymous inner classes. There are cases where a `Yielder` wraps an iterator or visa-versa. Interesting, iterators do not attempt to be stateless: they do contain mutable variables (as they must.)
+
+## Patterns
+
+The `Sequence` seems more of a placeholder than anything else. The action occurs in a `Yielder`. But, since a `Yielder` is stateless, it must be backed by an `Iterator`. The iterator iterates over something, and that something is provided by the `IteratorMaker`, which is often a lambda inside some other bit of code.
+
+One explanation for the code patterns is that Druid plans the (native) query as it executes: each `run()` function has to first figure out what it needs to do to run the query its's been given. This requires a number of indirections to figure out what to do. One lookup is the `QueryToolChest` which provides some of the operations which the query needs.
+
+While it is tempting to say that `QueryRunner.run()` creates the structure of the query, while fetching from the `Sequence` runs it, the actual code is not that simple. In some cases, the top-level call to `QueryRunner.run()` only makes it partway down the query and returns a stack of sequences, the leaf-most version of which will invoke more `QueryRunner.run()` calls when fetching the first result. Perhaps this is repeated, obtaining another sequence which will invoke yet another `QueryRunner.run()` to provide its first event.
+
+So it may be more accurate to say that each call to `run()` creates some subtree of sequences, which, when fetched from, create additional levels of sequence tree, and so on.
+
+When the above pattern holds, reading from a sequence will result in a wrapper creating an iterator maker which creates an iterator which runs a `QueryRunner.run()` to start the next layer of query. (Very confusing.)
+
+For query retries. an iterator runs the queries. If a query fails (due to missing segments) the iterator returns another sequence with the missing segments, and so on. (The use of an iterator to handle retry is rather unique.)
+
+And, of course, at each level, each `run()` method tends to rewrite the native query, adding some bit of context or other information. In this way, all `QueryRunner`s run the "same" query, but that "same" query is modified as it works its way down the call stack.
