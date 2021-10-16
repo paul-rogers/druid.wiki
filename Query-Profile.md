@@ -2,15 +2,21 @@ A *query profile* is a collection of information about a single query used to di
 
 Each profile generally includes the query, the query plan and metrics about query execution. Metrics are unique to each product and reflect how the product operates internally. Our goal here is to design a query profile specifically for Druid.
 
+Profiles in other products are used in two distinct ways. First, it helps answer the perennial user question: "why is my query slow?". Second, it helps developers understand query performance to identify further opportunities for improvement.
+
 See an example profile [[here|Example Query Profile]].
 
 ## Goals
 
 Druid offers blindly fast performance, but only if the system is properly tuned for the data and queries. Historically, tuning Druid was more of an art than a science because we were missing critical information (what actually happens within a query). Instead, one had to observe performance, know what to look for in data and queries, know how Druid operates internally, and thus know which changes might be beneficial. Then, one could intuitively know which change to make to improve performance, try it, and repeat the cycle to verify performance, or seek further improvements. Though many experts developed the necessary skills to know what to look for, newer users are often left with trial and error since they've not yet developed a feel for how Druid works.
 
+A profile is distinct from the [metrics](http://druid.apache.org/docs/latest/operations/metrics.html) which Druid produces today. Metrics report on the performance of the cluster as a whole and are designed to be aggregated by time, by node, etc. A profile, by contrast, is meant to explain the performance drivers, in detail, for one specific query. The structure of the profile differs depending on the query (in Druid, depending on the native query type.) Overall metrics tell us how many queries per second the system handles and average query latency. A profile explains exactly why query *x* tool the time it did: the amount of data processed, the way it was processed, and so on.
+
+The profile is also not a [flame graph](https://support.imply.io/hc/en-us/articles/360033747953-Profiling-Druid-queries-using-flame-graphs). A flame graph shows the execution times within a Java process. While flame graphs help developers understand their code, they are not of great use to users since users don't know the mapping from query operations to Java implementation. A profile describes the query at the level of query operations, not code implementation. Our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
+
 ### Within-Query Visibility
 
-One way to address this issue is to make the performance drivers explicit: to show which areas within a query take time. One could use code-level solutions such as flame graphs, but our goal here is not to optimize the code, but rather the application. Knowing that function `foo()` takes x% of the time might tell an expert that something is amiss, but it is unlikely to provide useful knowledge to the average user.
+One way to address this issue is to make the performance drivers explicit: to show which operations within a query take time. Users will not optimize the code, but rather will change query structure, data layout or cluster configuration to improve performance: the query profile presents query details in those terms.
 
 Similarly, measuring query time is useful to tell us where we stand, but just knowing query run time does not tell us *why* the query takes that amount of time, or what we can do about it.
 
@@ -46,19 +52,21 @@ We leave it later projects to add metrics for the wide range of query operations
 
 ## Profile Design
 
-The profile is intended for users, and provides information that can drive performance decisions. The profile preserves the essence of query execution, while abstracting away those implementation details which are not relevant to user decisions. Rather than reinvent the profile, we start with knowledge of what has worked well in the products mentioned above. For example, the [Drill page linked above](https://drill.apache.org/docs/query-profiles/) shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. This project will not provide such a visualization. However, the visualization comes from a JSON-structured profile organized by operator as shown above. The goal here is to provide a similar profile for Druid.
+The profile is intended for users, and provides information that can drive performance decisions. The profile preserves the essence of query execution, while abstracting away those implementation details which are not relevant to user decisions. Rather than reinvent the profile, we start with knowledge of what has worked well in the products mentioned above. For example, the [Drill page linked above](https://drill.apache.org/docs/query-profiles/) shows a visualization of the DAG, and the metrics gathered for each node (operator) within the DAG. The Impala query profile has a similar (though far more detailed) structure. This project will not provide such a visualization. However, the visualization comes from a JSON-structured profile organized by operator as shown above. The goal here is to provide a similar profile for Druid.
 
 The profile must capture three essential levels of information:
 
 * The (user submitted) query as a whole, especially for SQL queries where a planning step converts the SQL query to a native query.
 * The scatter/gather model used to distribute the query.
-* The detailed transformations of the data needed to implement the query. Since these transformations are the primary cost drivers, we want to provide visibility into these operations.
+* The detailed transformations of the data needed to implement the query, since these transformations are the primary within-fragment cost drivers.
 
 ### The Druid Query Engine
 
 Druid is a distributed system that offers queries as one of its services. As with any good REST API: each API call does one thing well. Thus, Druid has a collection of native queries, each of which does one kind of operation. Druid also offers a SQL layer that converts SQL queries into one of the native Druid queries.
 
 A Druid query has two main parts. At the top level are a set of REST RPC calls that scatter the query across data nodes. Within each node, Druid executes queries using a unique functional design that combines query planning and execution in a set of (mostly) stateless functions.
+
+### Learning from Existing Designs
 
 A typical distributed query plan consists of a set of *logical operators* that *describe* what is to be done. Each logical operator typically corresponds to one of the well-known "relational operators" from relational database theory: scan, filter, join, sort, union, etc. Then, a set of *physical operators* are distributed across the network to do the *actual* work. One or more physical operators are grouped in a *fragment* which executes on a node. Thus three an be many concurrent physical operators for each logical operator. In a full DAG-based engine, multiple *exchanges* shift data from one fragment to another. 
 
@@ -70,11 +78,11 @@ In Druid, the native query is roughly the equivalent of a fragment, and exchange
 
 Operators are implicit within the implementation of each native query. Druid's query engine is based on a functional programming (FP) model, not a DAG model. So our first challenge is to decide how to structure the Druid query profile. Once choice is to mimic the Druid call structure, perhaps reporting statistics for each `QueryRunner.run()` function. (A  Druid query is simply a chain of calls to a large variety of these methods.) That is, perhaps the query profile can be structured like a frame graph with focus on the time spent in each `run()` method.
 
-However, a closer inspection reveals that the `QueryRunner.run()` method is more like a `QueryPlanner.plan()` method: each builds up the actual execution mechanism. There are more runners than there are execution steps. The runners represent the specific way that Druid is coded, not an essential description of the steps required to execute the query. The bulk of the work (transforms), occurs as side effects of requests to get the next item from a Guava `Sequence`. Thus, a flame graph will not reveal anything about the aspects of query which the user can control (data layout, query design, etc.), but will instead tell us how Druid is implemented (which is not something that the user can control.)
+However, a closer inspection reveals that the `QueryRunner.run()` method is more like a `QueryPlanner.plan()` method: each builds up the actual execution mechanism. There are more runners than there are execution steps. The runners represent the specific way that Druid is coded, not an essential description of the steps required to execute the query. The bulk of the work (transforms), occurs as side effects of requests to get the next item from a Guava `Sequence`. Thus, a flame graph will not reveal anything about the aspects of query which the user can control (data layout, query design, cluster configuration, etc.), but will instead tell us how Druid is implemented (which is not something that the user can control.)
 
-Instead, we want to focus on cost drivers: the actual steps (transforms) that take time. In Druid, these are represented using a `Sequence` with a large number of additional components add via various ad-hoc mechanisms. As it turns out, each time Druid creates a new `Sequence` more-or-less maps to a transform: the only reason to create a new sequence is to merge, filter, sort or otherwise transform data from the input sequence. Thus, `Sequences` are closer to the level at which we want to gather detailed statistics.
+Instead, we want to focus on cost drivers: the actual steps (transforms) that take time. In Druid, these are represented using a `Sequence` with a large number of additional components added via various ad-hoc mechanisms. As it turns out, each time Druid creates a new `Sequence` more-or-less maps to a transform: the only reason to create a new sequence is to merge, filter, sort or otherwise transform data from the input sequence. Thus, `Sequences` are closer to the level at which we want to gather detailed statistics.
 
-Still, a `Sequence` is a data delivery vehicle. Our interest is in the actual transform, which sits outside the sequence. In Druid, such transforms are not reified (that is, represented as objects). Instead, they are represented by a series of lambda functions created with the `QueryRunner.run()` call but executed as the `Sequence` is read. These transforms have no name in Driud, they are just bits of code. Yet, these are what we want to instrument, so we'll call them (virtual) operators.
+Still, a `Sequence` is a data delivery vehicle. Our interest is in the actual transform, which sits outside the sequence. In Druid, such transforms are not reified (that is, not represented as objects). Instead, they are represented by a series of lambda functions created with the `QueryRunner.run()` call but executed as the `Sequence` is read. These transforms have no name in Driud, they are just bits of code. Yet, these are what we want to instrument, so we'll call them (virtual) operators.
 
 By making this move, we are now in a position to leverage the operator structure typical of a query profile. The profile is thus a tree (DAG) of (virtual) operators, each of which represents a bit of code in Druid that creates or transforms a `Sequence` as defined in some `QueryRunner.run()` method. The unusual details of Druid's execution are abstracted into patterns that are familiar (and relevant) to a data engineer who knows how queries typically work in Drill, Impala, Presto/Trino, Spark, Flink, etc. One advantage of such a structure is that the DAG for a query is determined by the query, and is fairly stable, while the native query implementation is subject to constant revision to increase performance. Thus, a DAG structure allows the profile to change more slowly than the actual code.
 
@@ -88,7 +96,7 @@ First, we have to understand a bit about how Druid queries operate in the large.
 
 We map this unusual structure into typical distributed-system concepts. First, the point of entry into Druid is the (client) *query*: the query as sent from the client. This could be a SQL query, a native query sent to the Broker from a client, or a native query sent from the client to a specific data node. The query profile represents the "query" as a whole.
 
-As explained above, Druid uses a scatter-gather pattern to execute a query. This is simply a simple version of the fragment structure typical of distributed engines. So, we use the term *fragment* to refer each scatter step. Thus a query (as defined here) consists of one or more *fragments*, each of which is represented by a rewritten native query executing on a data node. Note that, from the perspective of the data node, a query is a query: it does not matter if it is client query or a fragment (often called a "subquery" in Druid). The profile, however, does make this distinction: subquery is a fragment, a non-subquery is a client query.
+As explained above, Druid uses a scatter-gather pattern to execute a query. This is simply a two-level version of the fragment structure typical of distributed engines. So, we use the term *fragment* to refer each scatter step. Thus a query (as defined here) consists of one or more *fragments*, each of which is represented by a rewritten native query executing on a data node. Note that, from the perspective of the data node, a query is a query: it does not matter if it is client query or a fragment (often called a "subquery" in Druid). The profile, however, does make this distinction: a Druid subquery is a 8fragment*, a (non-sub)query is a client *query*.
 
 Then, as explained earlier, we map Druid's functional programming based query engine into a set of *operators*, where each operator represents a point in the execution where data is read, or one sequence of results is transformed into another.
 
@@ -103,7 +111,7 @@ The actual structure is bit more subtle. The Broker does not simply issue a seri
 * query (as submitted by the client)
   * operators (the transforms within the query)
 
-And, one of those operators is a "receiver" which handles one specific scatter/gather data node, so:
+And, one of those operators is a *exchange* which handles one specific scatter/gather data operation. An exchange has two parts: a *sender* on the data node side, and a *receiver* on the broker side. So:
 
 * receiver operator
   * fragment (a subquery)
@@ -133,9 +141,22 @@ receiver: receiver-attribs, fragment
 
 The set of operators depends on the specific query: a simple query may have very few operator levels, a complex query may have many.
 
+The actual set of operators will emerge as we implement the profile: defining them is a bit of an art since we must invent them as we go along.
+
+## Profile Content
+
+With the structure defined, we can now turn to the individual objects. The profile is a JSON-serializable set of Java objects created as the query executes. (See a later ticket for the details of how that mechanism works.) The objects follow the structure above. Each object holds information such as:
+
+* The way that Druid implemented an operation (when Druid has a choice and that choice is based on something in the query or fragment.)
+* The number of rows processed. (Data engineers think in terms of rows, so rows are a familiar metric.)
+* The time taken.
+
+The profile need not repeat information readily available in the native query or in the table schema, unless that information is critical to understanding a cost driver. (For example, knowing the cardinality of one dimension in one fragment is helpful for understanding the selectivity of a filter on that dimension.)
+
+Rather than spell out the details of the profile here, we leave that to an [example](https://github.com/paul-rogers/druid/wiki/Example-Query-Profile) and detailed comments in the Java query profile objects.
+
 ## Profile Objects
 
-With the structure defined, we can now turn to the individual objects.
 
 The set of fields listed here are conceptual: the names are descriptive and often times a we use a single entry here for things that may take multiple fields in the actual JSON. Later revisions will fine-tune this text as the detailed structure takes shape.
 
