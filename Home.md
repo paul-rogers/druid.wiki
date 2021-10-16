@@ -2,6 +2,7 @@ Druid notes
 
 * [[Build and Debug]]
 * [[Query Structure]]
+* [[Sequences and Yielders]]
 
 Projects
 
