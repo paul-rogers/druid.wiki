@@ -1,3 +1,11 @@
+## Overview
+
+A typical query engine has two "phases": planning and execution. Planning converts an input query (typically SQL) into a set of *relational operators*. Execution wires up a set of operator implementations according to the plan, then running data through the resulting pipeline.
+
+Druid does basically the same idea, but it its own unique way. For native queries, planning is done while running. Druid does not have operators in the traditional sense, but instead has a rather complex Function Programming (FP) model that, at the end of the day, accomplishes the same task.
+
+This page tries to summarize the Druid design to help us understand the code.
+
 ## Server Structure
 
 A [native query](https://druid.apache.org/docs/latest/operations/api-reference.html#queries) in Druid is just a REST "resource" (API) configured in the Jetty web server. Druid uses [Guice](https://github.com/google/guice) to wire up the components. Queries are defined by `QueryResource`, and the broker-specific query resource is `BrokerQueryResource`. Guice configuration is done in `CliBroker`.
