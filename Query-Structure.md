@@ -6,6 +6,8 @@ Druid does basically the same idea, but it its own unique way. For native querie
 
 This page tries to summarize the Druid design to help us understand the code.
 
+The key thing to note is that Druid is, fundamentally, a distributed system build on the micro-services model. Druid consists of a set of nodes, each of which does a specific task, and most of which can be replicated to give a scale-out architecture. The query architecture evolved from REST API RPC design principles, not from the more traditional query engine theory. Thus, for those of us from a query background, it is an interesting challenge to map from the stateless FP RPC approach to the traditional data pipeline approach.
+
 ## Server Structure
 
 A [native query](https://druid.apache.org/docs/latest/operations/api-reference.html#queries) in Druid is just a REST "resource" (API) configured in the Jetty web server. Druid uses [Guice](https://github.com/google/guice) to wire up the components. Queries are defined by `QueryResource`, and the broker-specific query resource is `BrokerQueryResource`. Guice configuration is done in `CliBroker`.
