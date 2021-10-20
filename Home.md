@@ -11,3 +11,7 @@ Projects
 Helpful Resources
 
 * [Try Druid](https://play.instruqt.com/imply/tracks/try-druid)
+
+Other Notes
+
+* [[Druid Query Engine Integration]]
