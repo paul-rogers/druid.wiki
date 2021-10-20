@@ -1,3 +1,7 @@
+## Background
+
+* [Druid contribution guidelines](https://github.com/apache/druid/blob/master/CONTRIBUTING.md)
+
 ## Java
 
 Druid officially uses Java 8. However, developers have found that everything except a few extensions work well with Java 11.
@@ -215,3 +219,13 @@ mv $OLD_VAR_DRUID/metadata.db $VAR_DRUID
 ```
 
 You may want to wrap the above in a script.
+
+## Preparing a PR
+
+Start with just running checkstyle: it is far too painful to do it as part of a build:
+
+```bash
+mvn checkstyle:checkstyle
+```
+
+Run a full build. Be sure that no Druid cluster is running: it seems that the Curator tests will fail if Druid's "micro" cluster has already started a ZK.
