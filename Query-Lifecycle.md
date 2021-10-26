@@ -147,15 +147,15 @@ Here it is worth noting that Druid mostly avoids traditional classes and prefers
 
 The stack now unwinds back to `QueryPlus.run()`, which has just received the root `QueryRunner`. The code now calls `run()` on this query runner to run (actually, plan) the query.
 
-`CPUTimeMetricQueryRunner` measures the amount of time taken by its child query runner. It runs its child, then wraps the child sequence in a new sequence that measures time. Here we come face-to-face with the fact that the `run()` method only plans, and that actual running is done by the returned `Sequence`. This is why the sequence is instrumented, not the child query runner.
+`CPUTimeMetricQueryRunner` as described above.
 
-`FinalizeResultsQueryRunner` is a row-by-row transform of the final results and is like the "project operator" of other query engines.  The transform is done by wrapping the child query runner in a map function. As a result, this is as far down the stack that we go in this pass: we return the transform `Sequence` which will run the next query runner in the chain once we start pulling from the returned sequence. Again, we skip the up-and-down bit and continue the description with the next query runner in the chain.
+`FinalizeResultsQueryRunner` as described above.
 
 Note that it is hard to debug this next step: Eclipse does not allow setting a breakpoint inside the lambda inside the `map` call. It can be handy to instead use the debugger to inspect the child runner and then set a breakpoint in its `run()` function. This can be tricky when the query runner is itself a lambda!
 
 Lambda from `ScanQueryQueryToolChest.mergeResults()` which limits results and is the same as we saw in the broker.
 
-Lambda from `ScanQueryFactory.mergeRunners() which does the actual merging. Merging can be done in three different ways, depending on ordering and data size. Each does its work by wrapping the `Sequence` from the child in the proper merging sequence: 
+Lambda from `ScanQueryFactory.mergeRunners()` which does the actual merging. Merging here means from the various segments (files, indexes) managed on this historical. Merging can be done in three different ways, depending on ordering and data size. Each does its work by wrapping the `Sequence` from the child in the proper merging sequence: 
 
 * Concatenation using the `Sequences.concat()` function.
 * Sorting using the `StableLimitingSorter`.
@@ -163,18 +163,38 @@ Lambda from `ScanQueryFactory.mergeRunners() which does the actual merging. Merg
 
 All three techniques again do delayed execution of their child runners. Here it is particularly difficult to determine the child runners and to step into them.
 
+The `ScanQueryFactory.mergeRunners()` accepted a list of `SegmentDescriptor`s that describe the segments (files, indexes) to scan. The merge sequences above are implemented by mapping from the `SegmentDescriptor` to a query runner for that segment. This is another spot which is very hard to follow in the debugger: the query runners are created dynamically and we can't easily step into the code that does that work. Instead, we have to set a breakpoint in the outer method and see what code created the iterator over query runners that the merge code executes.
 
+???
 
-`ResponseContextMetricsInjectingQueryRunner` is an experimental way to return metrics in the response footer.
+`ReferenceCountingSegmentQueryRunner` locks the target segment by incrementing its reference count, which ensures the segment remains hosted by the historical for the duration of the query. Reports the concurrency corner case in which the segment was on this node when the Broker checked, but is not on the node now. The resulting "missing segment" report is what triggers the retry in the broker-side retry query runner.
 
-`QuerySwappingQueryRunner` rewrites the query for some form of inlining.
-
-`FluentQueryRunner` appears on the stack when some bit of code creates a query runner for some purpose. This class is more of a query runner builder that simply turns around and calls its "base runner".
-
-`ResultLevelCachingQueryRunner` handles the case where this exact query was run previously and the results were cached. If so, those cached results are returned, bypassing the remainder of the query runner stack.
-
-
+`ScanQueryRunnerFactory.ScanQueryRunner` which is an adapter between the `QueryRunner` protocol and the `ScanQueryEngine` that does the actual work. This runner is called only during the execution phase, which we discuss below.
 
 Once the above is done, the stack unwinds and we return from `QueryLifecycle.execute()` with a `QueryResponse` which holds the outer-most sequence.
 
 ## Execution Phase
+
+As on the broker, at execution time we start pulling from the stack of `Sequence`s we've created. For the historical, the leaf operation is a scan of an index, giving us an "operator" stack something like this:
+
+```text
+Consumer (`QueryResource.doPost` on historical)
+|
+Limit (from `ScanQueryQueryToolChest.mergeResults()`)
+|
+Concat (from lambda from `ScanQueryFactory.mergeRunners()`)
+|
+Scan (`ScanQueryEngine.process`)
+```
+
+In this case, most of the action is in that "Scan" operator. The scan occurs against an index (segment, file) using a `Cursor` as created in `QueryableIndexStorageAdapter.makeCursors`. Each cursor returns one `Sequence` of results. (It is not clear when one index would return multiple cursors, so there may be only one in the normal case.) Internally, Scan does its own merge, so the last step expands to:
+
+```text
+...
+|
+Concat
+|
+Cursor
+```
+
+To optimize the scan, filters are pushed down into the cursor and implemented as bitmaps that identify the target rows. These rows are then materialized from the individual columns.
