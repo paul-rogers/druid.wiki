@@ -85,6 +85,38 @@ Lambda from `ScanQueryQueryToolChest.preMergeQueryDecoration` which, in this cas
 
 `RetryQueryRunner` which handles the case where a segment is missing from the expected data node. Creates a `Sequence` which calls child runners send rewritten native queries to the data nodes reported earlier. However, things may change and those nodes may report back that the segments are no longer available. This runner looks up the new locations of those segments and retries the query on those nodes. This runner again introduces a deferred sequence, so control bubbles back up the stack until we ask for the first row, at which time we create a `RetryingSequenceIterator` to iterate over the retries. The `hasNext()` method of this iterator calls the child runner. Once the retries are complete. we create a `MergeSequence` to merge the results. (That is, the merge happens here, not in the method above which claims to do the merge.)
 
+`CachingClusteredClient` which provides an endpoint for a data node. There is a call per data node. Each call produces a...
+
+`SpecificQueryRunnable` which is dynamically created by the above call (that is, not created in the "early" stage) to query a specific set of segments. Obtains the timeline for a datasource to first determine which segments (files) are needed to serve the query. For each, it checks if partial query results already exist in the broker-side cache. For those without cached results, it then groups files by nodes which host those files. Assigns a priority to the query and assigns the query to a lane. Creates a concatenation `Sequence` (specifically, a `LazySequence`) to combine results from the cache and from data nodes. The result is another deferred sequence which causes another return/descend cycle.
+
+`LazySequence` creates the a driver for each node on demand by calling `CachingClusteredClient.addSequencesFromServer`. This method delegates to `BrokerServerView` to locate the target data node. `QueryableDruidServer` represents each node and provides the `QueryRunner` for that node. In this case it is a `DirectDruidClient`.
+
+`DirectDruidClient` forms a REST request to the target node, which contains the rewritten query as payload. The response is read via a `HttpResponseHandler` which is handed to `HttpClient` to run in a thread separate from the one issuing the request. Thus, the `DirectDruidClient.run()` call simply forms the HTTP request, defines a response handler, hands the request to another thread, and returns a `Sequence` which maps a `JsonParserIterator` which reads from the HTTP request running in the new thread. As a result, we see a quick series of calls to `DirectDruidClient.run()` to launch the clients, after which we return with the resulting `Sequence` that will return results as read.
+
+Once the above is done, the stack unwinds and we return from `QueryLifecycle.execute()` with a `QueryResponse` which holds the outer-most sequence which will return our data.
+
+## Execution
+
+Conceptually, data flows from the many HTTP clients back up the tree of sequences we've just discussed. At runtime, however, the mechanism is based on a "pull" metaphor. The HTTP request handler for the query (`QueryResource.doPost()`) writes the sequence results to a JSON encoder by asking for each result (event or batch of events) from the top-level sequence. That sequence satisfies the request by reading from its own input sequences, and typically does some transformation, as defined above.
+
+Thus, we have data nodes sending data to the Broker HTTP client threads into a queue which is read, on demand, by the `JsonParserIterator` within the leaf-most sequence. This stack of sequences is anonymous: the sequences don't have names or, in many cases, even identities. Looking at the call stack, we see lambdas and generic `Sequence` functions, not a clear stack of operators. (The query profile seeks to make this chain clear.)
+
+In the broker, the chain of sequences, created above, looks a bit like this:
+
+```text
+Consumer (`QueryResource.doPost()`)
+|
+Transform (AKA "project", from `FinalizeResultsQueryRunner`)
+|
+Limit (from `ScanQueryQueryToolChest.mergeResults()`)
+|
+Merge (from `RetryQueryRunner`)
+|
+HTTP client (to data node) + JSON decoder (Multiple of these)
+```
+
+Thus, we see that the many `QueryRunner`s reduce to a smaller set of "operators" (not a Druid term). The above is for a simple query and ignores things like `UNION` tasks, which would introduce another merge phase.
+
 ## Historical
 
 ### Early "Plan" Phase
