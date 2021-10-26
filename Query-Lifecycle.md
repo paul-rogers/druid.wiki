@@ -2,9 +2,73 @@ Here we walk though a typical scan query to get a sense of the steps involved an
 
 The query arrives in `QueryResource.doPost()` where it is authorized, etc. A `QueryLifecycle` manages the query itself, while `QueryResource` passes HTTP parameters to the lifecycle, converts the query results to JSON, and handles errors. `QueryResource` obtains most of the information about the rest of the system via parameters passed in via Guice bindings.
 
-## Early "Plan" Phase
+The Druid code is cleverly designed so that much of the query lifecycle is agnostic about whether it runs on the broker or in a data node. This makes describing the query a bit difficult: large parts are identical, other parts differ.
 
-A Druid query has roughly two parts: planning what is to be done, then doing it. These are not called that in Druid; we just adopt those names to help the explanation.
+A Druid query has roughly two parts: planning what is to be done, then doing it. These are not called that in Druid; we just adopt those names to help the explanation. The "early plan phase" covers the part which is independent (mostly) of the specific kind of query. This phase deals with the data source, segments, and obtaining the query-specific mechanisms.
+
+We'll walk through both phases: first on the broker, then on the historical node.
+
+## Broker
+
+The broker is responsible for scattering queries to the data nodes, gathering the results, and merging them. The merge operation is also done on the historical nodes and so this part of the query is very similar across the two nodes. The parts before and after the merge differ, however.
+
+### Early "Plan" Phase
+
+Whether the query arrives as a native query, or is translated from a SQL query, the key call is to `QueryLifecycle.execute()`, which runs (actually, plans) the query by wrapping the query in a `QueryPlus`, runs (actually plans) the query (see below) and returns a `QueryResponse` that combines the query results (actually, a mechanism to start execution and generate results) and the `ResponseContext`: extra "out of band" information returned to the client about the query.
+
+`QueryPlus` is a holder for the query, along with two other items: metics and identity. The query itself is meant to be serialized to JSON and provides a catch-all "context" field for other data. However, the metrics and identity should not be serialized, so can't be part of the context, and are thus held outside the query in the `QueryPlus`.
+
+`QueryPlus.run()` first obtains the segments for the query, then runs the query using the top-level `QueryRunner`. `QueryPlus` obtains a `DataSourceAnalysis` to get the segments for the requested intervals. `DataSourceAnalysis` handles three kinds of data sources: a query (like SQL view?), a join, or a simple data source. We'll assume our query is a simple datasource. In this case, it simply gives us the intervals from the query for this data source in the form of a a `QuerySegmentSpec`.
+
+`QueryPlus.run()` also takes a `QuerySegmentWalker` which translates from intervals to segments. 
+
+`QuerySegmentWalker.lookup()` calls `QuerySegmentWalker.getQueryRunnerForIntervals()` to provide a `QueryRunner` for the intervals in the `QuerySegmentSpec`.  In the broker, the `ClientQuerySegmentWalker` implements the `QuerySegmentWalker` interface. `ClientQuerySegmentWalker.getQueryRunnerForIntervals()` does these steps:
+
+* Obtain the `QueryToolChest` for the query from `QueryToolChestWarehouse` using the query class as the key.
+* Obtain a full description of the data source. For a regular Druid datasource, the result seems to be just the name we started with.
+* Determine if the data source is a special one (such as a system table) which can be served on the broker itself. We'll assume ours is a full Druid data source.
+* If the data source is a regular one (we'll assume this case), build up the stack of query runners.
+
+The stack Broker query runners includes, from to to bottom:
+
+* `ResponseContextMetricsInjectingQueryRunner`
+* `QuerySwappingQueryRunner`
+
+Then, the code uses `FluentQueryRunnerBuilder` to create more of the stack (this part is a bit hazy):
+
+* `ResultLevelCachingQueryRunner`
+* `SetAndVerifyContextQueryRunner`
+* `RetryQueryRunner`
+* Lambda from `CachingClusteredClient.getQueryRunnerForIntervals()`
+* `UnionQueryRunner`
+* Query-specific per-merge runner from `QueryToolChest.preMergeQueryDecoration()`
+* Query-specific merge runner from `QueryToolChest.mergeResults()`
+* `FinalizeResultsQueryRunner`
+* Query-specific post-process runner from `QueryToolChest.postMergeQueryDecoration`
+* `CPUTimeMetricQueryRunner`
+
+The stack now unwinds back to `QueryPlus.run()`, which has just received the root `QueryRunner`. The code now calls `run()` on this query runner to run (actually, plan) the query.
+
+In non-test code, the `QuerySegmentWalker` is implemented by the `ServerManager`: "Query handler for Historical processes". `ServerManager.getQueryRunnerForSegments()` first uses the query class as a key to look up the `QueryRunnerFactory` for that query. From that we get the `QueryToolChest` for the query. We also repeat the `DataSourceAnalysis` done earlier.
+
+Next, `getQueryRunnerForSegments()` uses the `SegmentManager.getTimeline(analysis)` to get the `VersionedIntervalTimeline` for the data source. The timeline holds the segments available on this historical node. The timeline could be empty (segments have been removed from the node, say), in which case a special `ReportTimelineMissingSegmentQueryRunner` is returned. In the normal case, `buildQueryRunnerForSegment()` creates a stack of query runners for each requested segment. These include (from outermost to innermost):
+
+
+Lambda from `ScanQueryQueryToolChest.mergeResults()` which, despite its name, does not merge on the broker. Instead a possible offset and limit applied. Suppose our query has a limit. Then the limit is applied by by wrapping the child query runner in a `Sequence` driven by the `ScanQueryLimitRowIterator` class.
+
+As a result, this is as far down the stack that we go in this pass: we return the transform `Sequence` which will run the next query runner in the chain once we start pulling from the returned sequence. (See below.) Here we'll just continue with the next child even though there is quite a bit of return-descend to get to this next runner.
+
+`UnionQueryRunner` handles potential `UNION` operations across tables. Simple queries have no union, and so this runner simply passes control to its child.
+
+Lambda from `ScanQueryQueryToolChest.preMergeQueryDecoration` which, in this case, does nothing other than call its child.
+
+`SetAndVerifyContextQueryRunner` which rewrites the query to apply a timeout and byte limit to the query, then passes this new query to its child.
+
+`RetryQueryRunner` which handles the case where a segment is missing from the expected data node. Creates a `Sequence` which calls child runners send rewritten native queries to the data nodes reported earlier. However, things may change and those nodes may report back that the segments are no longer available. This runner looks up the new locations of those segments and retries the query on those nodes. This runner again introduces a deferred sequence, so control bubbles back up the stack until we ask for the first row, at which time we create a `RetryingSequenceIterator` to iterate over the retries. The `hasNext()` method of this iterator calls the child runner. Once the retries are complete. we create a `MergeSequence` to merge the results. (That is, the merge happens here, not in the method above which claims to do the merge.)
+
+## Historical
+
+### Early "Plan" Phase
 
 The key call is to `QueryLifecycle.execute()`, which runs (actually, plans) the query by wrapping the query in a `QueryPlus`, runs (actually plans) the query (see below) and returns a `QueryResponse` that combines the query results (actually, a mechanism to start execution and generate results) and the `ResponseContext`: extra "out of band" information returned to the client about the query.
 
@@ -14,32 +78,60 @@ The key call is to `QueryLifecycle.execute()`, which runs (actually, plans) the 
 
 `QueryPlus.run()` also takes a `QuerySegmentWalker` which translates from intervals to segments. 
 
-`QuerySegmentWalker.lookup()` calls `QuerySegmentWalker.getQueryRunnerForIntervals()` to provide a `QueryRunner` for the intervals in the `QuerySegmentSpec`. In non-test code, the `QuerySegmentWalker` is implemented by the `ServerManager`: "Query handler for Historical processes". `ServerManager.getQueryRunnerForSegments()` first uses the query class as a key to look up the `QueryRunnerFactory` for that query. From that we get the `QueryToolChest` for the query. We also repeat the `DataSourceAnalysis` done earlier.
+`QuerySegmentWalker.lookup()` calls `QuerySegmentWalker.getQueryRunnerForIntervals()` to provide a `QueryRunner` for the intervals in the `QuerySegmentSpec`.
+
+In non-test code, the `QuerySegmentWalker` is implemented by the `ServerManager`: "Query handler for Historical processes". `ServerManager.getQueryRunnerForSegments()` first uses the query class as a key to look up the `QueryRunnerFactory` for that query. From that we get the `QueryToolChest` for the query. We also repeat the `DataSourceAnalysis` done earlier.
 
 Next, `getQueryRunnerForSegments()` uses the `SegmentManager.getTimeline(analysis)` to get the `VersionedIntervalTimeline` for the data source. The timeline holds the segments available on this historical node. The timeline could be empty (segments have been removed from the node, say), in which case a special `ReportTimelineMissingSegmentQueryRunner` is returned. In the normal case, `buildQueryRunnerForSegment()` creates a stack of query runners for each requested segment. These include (from outermost to innermost):
 
-* `CPUTimeMetricQueryRunner`
-* `FinalizeResultsQueryRunner`
+* `ResponseContextMetricsInjectingQueryRunner` (added later)
+* `QuerySwappingQueryRunner` (added later)
+* `ResultLevelCachingQueryRunner` (added later)
+* `FinalizeResultsQueryRunner` (added later)
 * `SetAndVerifyContextQueryRunner`
+* `CPUTimeMetricQueryRunner`
 * `PerSegmentOptimizingQueryRunner`
 * `SpecificSegmentQueryRunner`
 * `MetricsEmittingQueryRunner`
 * `BySegmentQueryRunner`
 * `CachingQueryRunner`
 * `MetricsEmittingQueryRunner` (again)
+* `ReferenceCountingSegmentQueryRunner`
 
-In the stack, the top two are materialized at this time, the others are created later on demand. Since the set of segments on the node is subject to change, at multiple places the process can fail, and a `ReportTimelineMissingSegmentQueryRunner` is returned instead. 
+In the stack, the top two are materialized at this time, the others are created later on demand. Since the set of segments on the node is subject to change, at multiple places the process can fail, and a `ReportTimelineMissingSegmentQueryRunner` is returned instead. The query-specific query runner is created below the last level of the above stack.
 
 Here it is worth noting that Druid mostly avoids traditional classes and prefers to use closures to capture state. So, the query runner created above keeps list of intervals as state in closure variables, not as member variables. If you look at the resulting query runner in the debugger, it is a bit hard to see the target segment(s).
 
-# Main "Plan" Phase
+## Main "Plan" Phase
 
-The stack know unwinds back to `QueryPlus.run()`, which has just received the root `QueryRunner`. The code now calls `run()` on this query runner to run (actually, plan) the query. The `QueryRunner` interface is the standard way that queries are run: query execution is a deeply-nested stack of `QueryRunner.run()` calls. Most of the discussion from here down will follow that stack. Though the function is called `run()`, it turns that that a `QueryRunner` mostly plans: it creates the thing that will later run the query.
+The stack now unwinds back to `QueryPlus.run()`, which has just received the root `QueryRunner`. The code now calls `run()` on this query runner to run (actually, plan) the query.
 
-That "thing" is a `Sequence`: a conceptual ordered list of items which is materialized on demand. A `Sequence` is like a list, but without an actual materialized backing store. It is also like an iterator, but without access to the items. See [Sequences and Yielders] for more information. For now, just realize that `QueryRunner.run()` actually works out the nested set of `Sequences` which, when drawn upon, will run the query.
+The `QueryRunner` interface is the standard way that queries are run: query execution is a deeply-nested stack of `QueryRunner.run()` calls. Most of the discussion from here down will follow that stack. Though the function is called `run()`, it turns that that a `QueryRunner` mostly plans: it creates the thing that will later run the query. Most query runners have one or more other query runners as "children." (The code variously uses the term "base runner", "delegate", etc. Here, we'll just use "child" in the sense that the runners form a tree similar to a typical query DAG, though Druid does not call the collection of query runners by that term.)
 
-There is no direct correspondence between `QueryRunner`s and `Sequence`s: some query runners simply pass along an existing sequence, others make many levels of sequences.
+That "thing" is a `Sequence`: a conceptual ordered list of items which is materialized on demand. A `Sequence` is like a list, but without an actual materialized backing store. It is also like an iterator, but without access to the items. See [Sequences and Yielders] for more information. For now, just realize that `QueryRunner.run()` actually works out the nested set of `Sequences` which, when drawn upon, will run the query. There is no direct correspondence between `QueryRunner`s and `Sequence`s: some query runners simply pass along an existing sequence, others make many levels of sequences.
 
-Once the above is done, the stack unwinds and we return from `QueryLifecycle.execute()`
+This part of the planning process is specific to each query type below a certain level. For a scan query, the steps are:
+### Review
+
+
+`ResponseContextMetricsInjectingQueryRunner` is an experimental way to return metrics in the response footer.
+
+`QuerySwappingQueryRunner` rewrites the query for some form of inlining.
+
+`FluentQueryRunner` appears on the stack when some bit of code creates a query runner for some purpose. This class is more of a query runner builder that simply turns around and calls its "base runner".
+
+`ResultLevelCachingQueryRunner` handles the case where this exact query was run previously and the results were cached. If so, those cached results are returned, bypassing the remainder of the query runner stack.
+
+`CPUTimeMetricQueryRunner` measures the amount of time taken by its child query runner. It runs its child, then wraps the child sequence in a new sequence that measures time. Here we come face-to-face with the fact that the `run()` method only plans, and that actual running is done by the returned `Sequence`. This is why the sequence is instrumented, not the child query runner.
+
+`FinalizeResultsQueryRunner` is a row-by-row transform of the final results and is like the "project operator" of other query engines. 
+
+Lambda from `ScanQueryQueryToolChest.mergeResults()` which merges results across segments. Each segment represents a series of partitions (files) within the same time slice. Druid will query each separately then merge them via a tree of merges. This merge is for the final results on either the broker or hitorical node. Merging can be done in three different ways, depending on ordering and data size. Each does its work by wrapping the `Sequence` from the child in the proper merging sequence: 
+
+The transform is done by wrapping the child query runner in a map function. As a result, this is as far down the stack that we go in this pass: we return the transform `Sequence` which will run the next query runner in the chain once we start pulling from the returned sequence.
+
+Note that it is hard to debug this next step: Eclipse does not allow setting a breakpoint inside the lambda inside the `map` call. It can be handy to instead use the debugger to inspect the child runner and then set a breakpoint in its `run()` function. This can be tricky when the query runner is itself a lambda!
+
+Once the above is done, the stack unwinds and we return from `QueryLifecycle.execute()` with a `QueryResponse` which holds the outer-most sequence.
 
 ## Execution Phase
