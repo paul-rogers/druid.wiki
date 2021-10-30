@@ -64,7 +64,7 @@ It can be handy to put the environment variables in the shell startup script (`.
 Note: if using Juypter, it turns out that Juypter's default port (8888) is the same as Druid's default port. Change one of them. For Jupyter:
 
 ```bash
-jupyter notebook -port 9000
+jupyter notebook --port 9000
 ```
 
 Launch locally:
