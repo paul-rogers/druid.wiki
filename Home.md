@@ -8,6 +8,7 @@ Druid notes
 Projects
 
 * [[Query Profile]]
+* [[Single Process]]
 
 Helpful Resources
 
