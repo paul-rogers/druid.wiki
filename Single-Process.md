@@ -11,7 +11,7 @@ Druid code resides in a single Java jar file. Command line options choose which 
 
 The CLI configuration offers, as an option, "Run one of the Druid server types." So, our first challenge is to alter the CLI to run multiple server types.
 
-Today, we launch a service using `server historical`, say. The CLI works by building a mapping from commands to `Runnable`s. Here we focus on the list of serververs:
+Today, we launch a service using `server historical`, say. The CLI works by building a mapping from commands to `Runnable`s. Here we focus on the list of servers:
 
 ```java
     builder.withGroup("server")
@@ -120,8 +120,12 @@ Service configuration happens in `ServerRunnable.run()`:
 The above basically boils down to three steps:
 
 * Service configuration: `makeInjector()`
-* what?: `initLifecycle(injector)`
-* Run the service: `lifecycle.join()`
+* Start the service: `initLifecycle(injector)`
+* Wait for the service to complete: `lifecycle.join()`
+
+Of these, the last is a bit tricky because each service will manage a set of threads, and all must be launched and waited upon rather than just one today.
+
+### Server Module Configuration
 
 In `GuiceRunnable.makeInjector()`:
 
@@ -132,7 +136,22 @@ In `GuiceRunnable.makeInjector()`:
   }
 ```
 
-The `baseInjector` is the startup injector we saw injected above. The `getModules()` defines modules unique to each service. For example, for the [Historical](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/CliHistorical.java):
+The `baseInjector` is the startup injector we saw injected above. The called method is:
+
+```java
+  public static Injector makeInjectorWithModules(final Injector baseInjector, Iterable<? extends Module> modules)
+  {
+    final ModuleList defaultModules = new ModuleList(baseInjector);
+    ...
+    return Guice.createInjector(Modules.override(intermediateModules).with(extensionModules.getModules()));
+  }
+```
+
+Where the bulk of the method defines the default modules. The last line creates a new injector which essentially copies all modules from the startup injector, and adds a large set shared by all services. The good news is that each service gets its own injector, and so its own set of mappings. The bad news is that, if we allow multiple services to run, the common services will be duplicated across services, possibly resulting in multiple copies of objects which should be singletons.
+
+It appears that one consequence of the above copying mechanism is that any objects created by the initialization injector won't be shared with the service injector: we may end up with two "singletons." Clearly, this can't be a problem in practice, else we'd have seen bugs. But, this may be something to keep in mind as we tinker with things in this project.
+
+The `getModules()` defines modules unique to each service. For example, for the [Historical](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/CliHistorical.java):
 
 ```java
   protected List<? extends Module> getModules()
@@ -161,14 +180,88 @@ The `baseInjector` is the startup injector we saw injected above. The `getModule
     );
 ```
 
-There is quite a bit going on: only a few samples are shown.
+There is quite a bit going on: only a few samples are shown that show the issues we must consider.
 
-First, 
+First, we are advised to ["think of Guice as being a map"](https://github.com/google/guice/wiki/MentalModel). We see some examples of this basic concept where we bind constants to keys:
+
+```java
+          binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/historical");
+```
+
+If we run multiple services, then clearly we need a distinct map for each service to manage such bindings.
+
+In other cases, we rely on some indirection. For example, for the segment walker:
+
+```java
+          binder.bind(ServerManager.class).in(LazySingleton.class);
+```
+
+Which is implicitly bould to the `QuerySegmentWalker` interface in:
+
+```java
+public class QueryLifecycleFactory
+{
+  ...
+
+  @Inject
+  public QueryLifecycleFactory(
+      final QueryToolChestWarehouse warehouse,
+      final QuerySegmentWalker texasRanger,
+```
+
+As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`. But, in the [Broker](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/CliBroker.java):
+
+```java
+          binder.bind(CachingClusteredClient.class).in(LazySingleton.class);
+```
+
+Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. Again, this is not an issue if each service has its own injector (Guice map).
 
 ### Property Configuration
 
 Druid allows configuration via a set of Java properties-style configuration files.
 
 (How are these mixed into Guice?)
+
+### Jetty Configuration
+
+Druid uses the Jetty server to manage REST requests. The `JettyServerModule`(https://github.com/apache/druid/blob/master/server/src/main/java/org/apache/druid/server/initialization/jetty/JettyServerModule.java) class configures and manages the Jetty server. It is one of the modules added during pre-command initialization, and is thus shared by all services.
+
+The Jetty server itself is started via the `Lifecycle` class, as a `Handler`:
+
+```java
+    lifecycle.addHandler(
+        new Lifecycle.Handler()
+        {
+          @Override
+          public void start() throws Exception
+          {
+            log.debug("Starting Jetty Server...");
+```
+
+As a result, it would seem that if we run multiple services, we would (perhaps) have multiple lifecycles, and thus multiple Jetty servers. This suggests that, to run multiple services, we must have an overall lifecycle that manages Jetty (among other things), with a "child" lifecycle to manage each service.
+
+### Service Lifecycle
+
+The [`Lifecycle`](https://github.com/apache/druid/blob/master/core/src/main/java/org/apache/druid/java/util/common/lifecycle/Lifecycle.java) class manages the set of objects for a service.
+
+The `GuiceRunnable.initLifecycle()` method, implemented on each service CLI object, assumes it is managing the *only* service in a JVM. For example:
+
+* It logs information about memory and CPU resources.
+* It lists all the configuration properties.
+* It configures the (global) logger.
+
+To run multiple services, this concept must be split to have one process manager (which does the above) along with a separate service manager (which handles many other tasks.) This is more than just a "wiring" task.
+
+The lifecycle itself is created through Guice, which maintains a singlton instance:
+
+```java
+      final Lifecycle lifecycle = injector.getInstance(Lifecycle.class);
+```
+
+The call happens early enough that all services must use the same class, which is good. Unfortunately, if multiple services were run in the same process, they would also use the same `Lifecycle` instance, which is not so good. Thus, perhaps we'd want to register a "lifecycle factory" to be able to manage multiple instances.
+
+Further, the `LifecycleModule` class provides static methods that register classes with both the lifecycle and Guice. This class assumes that Guice holds our one and only `Lifecycle` instance.
+
 
 ## Approach
