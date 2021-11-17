@@ -215,7 +215,7 @@ As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`.
           binder.bind(CachingClusteredClient.class).in(LazySingleton.class);
 ```
 
-Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. Again, this is not an issue if each service has its own injector (Guice map).
+Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. This seems to use [Guice linked bindings](https://github.com/google/guice/wiki/LinkedBindings). Again, this is not an issue if each service has its own injector (Guice map).
 
 ### Property Configuration
 
@@ -263,5 +263,49 @@ The call happens early enough that all services must use the same class, which i
 
 Further, the `LifecycleModule` class provides static methods that register classes with both the lifecycle and Guice. This class assumes that Guice holds our one and only `Lifecycle` instance.
 
-
 ## Approach
+
+The analysis above suggests we must tackle three problems:
+
+* CLI revision to allow multiple services to be requested
+* Separate the per-server configuration from per-service configuration
+* Separate the per-server lifecycle from the per-service lifecycle
+
+### CLI Changes
+
+The command line changes are the simplest. The current service command is:
+
+`<druid exec> service historical`
+
+The desired new behavior is to allow multiple services:
+
+`<druid exec> service broker historical`
+
+((TODO: Implementation details.))
+
+A new command is necessary which could be a composite command: a "run multiple services" command that has, as children, the services to run. The composite command would handle the shared-server setup as distinct from the single-service setup.
+
+### Per-Server and Per-Service Configuration
+
+In a nutshell, the `Initialization.makeInjectorWithModules()` method must be split. The modules listed in that method are common to all services, while the modules defined in the `modules` parameter (created by `GuiceRunnable.getModules()`) must be defined per service.
+
+Fortunately, Guice 2.0 and later defines the idea of a [child injector](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226). The rough design is then to use three injectors:
+
+```text
+           initialization injector
+                     ^
+                     |
+               server injector 
+               ^            ^
+               |            |
+  broker injector          historical injector
+```
+
+In this way, objects which are different for each service go into the service injector; those which are for the server (and shared across multiple services) go into the server injector. The initialization injector exists. The server injector would be created as a child to hold the modules from `makeInjectorWithModules()` while the service injector is a child of the server injector which holds the modules created in `getModules()`. (The server injector is not absolutely necessary, presenting it just simplifies the discussion.)
+
+The trick is that some seemingly-shared resources (such as the `LifecycleModule`) hold state for a single service and so must be adjusted so that it can live in the service injector. (Which other modules are similar?)
+
+### Per-Server and Per-Service Configuration
+
+The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
+
