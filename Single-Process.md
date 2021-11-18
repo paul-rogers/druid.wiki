@@ -281,7 +281,7 @@ The desired new behavior is to allow multiple services:
 
 `<druid exec> service broker historical`
 
-We define a new command which has the services as options. The user can then run any number of services by providing those options. The new command would handle the shared-server setup as distinct from the single-service setup.
+However, there is no way to make the current command group implementation select a set of commands: only one command can be returned from the CLI. The solution is to define a new command which has the services as options. The user can then run any number of services by providing those options. The new command would handle the shared-server setup as distinct from the single-service setup.
 
 `<druid exec> bundle broker historical`
 
