@@ -281,9 +281,29 @@ The desired new behavior is to allow multiple services:
 
 `<druid exec> service broker historical`
 
-((TODO: Implementation details.))
+We define a new command which has the services as options. The user can then run any number of services by providing those options. The new command would handle the shared-server setup as distinct from the single-service setup.
 
-A new command is necessary which could be a composite command: a "run multiple services" command that has, as children, the services to run. The composite command would handle the shared-server setup as distinct from the single-service setup.
+`<druid exec> bundle broker historical`
+
+Example:
+
+```java
+  @Command(
+      name = "bundle",
+      description = "Runs multiple Druid services. Great for testing, not for production use."
+  )
+  public static class BundleCommand implements Runnable
+  {
+    @Option(name = "broker", description = "Run the broker service")
+    public boolean broker;
+    @Option(name = "coordinator", description = "Run the coordinator service")
+    public boolean coordinator;
+    @Option(name = "historical", description = "Run the historical service")
+    public boolean historical;
+    ...
+```
+
+The existing service commands would be created in the composite command as requested based on the options. The actual code will share the name and description strings.
 
 ### Per-Server and Per-Service Configuration
 
@@ -309,3 +329,11 @@ The trick is that some seemingly-shared resources (such as the `LifecycleModule`
 
 The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
 
+## Implementation Steps
+
+* Implement the bundle command mechanism. (Done)
+* Create a child injector for the shared-service modules. (Those in `makeInjectorWithModules()`). Not essential, but acts as a sanity check for the child injector idea.
+* Create a child injector per service derived from the above server injector.
+* Bundle command runs one service, handling server-level config and lifecycle.
+* Bundle command runs two services (broker, historical).
+* Documentation.
