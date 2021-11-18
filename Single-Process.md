@@ -281,29 +281,15 @@ The desired new behavior is to allow multiple services:
 
 `<druid exec> service broker historical`
 
-However, there is no way to make the current command group implementation select a set of commands: only one command can be returned from the CLI. The solution is to define a new command which has the services as options. The user can then run any number of services by providing those options. The new command would handle the shared-server setup as distinct from the single-service setup.
+However, it seems that the library Druid uses can't quite be made to work as above. An alternative is to introduce a new command:
 
 `<druid exec> bundle broker historical`
 
-Example:
+Where the command is `bundle` and the services are Boolean options.
 
-```java
-  @Command(
-      name = "bundle",
-      description = "Runs multiple Druid services. Great for testing, not for production use."
-  )
-  public static class BundleCommand implements Runnable
-  {
-    @Option(name = "broker", description = "Run the broker service")
-    public boolean broker;
-    @Option(name = "coordinator", description = "Run the coordinator service")
-    public boolean coordinator;
-    @Option(name = "historical", description = "Run the historical service")
-    public boolean historical;
-    ...
-```
+((TODO: Implementation details.))
 
-The existing service commands would be created in the composite command as requested based on the options. The actual code will share the name and description strings.
+A new command is necessary which could be a composite command: a "run multiple services" command that has, as children, the services to run. The composite command would handle the shared-server setup as distinct from the single-service setup.
 
 ### Per-Server and Per-Service Configuration
 
@@ -329,11 +315,30 @@ The trick is that some seemingly-shared resources (such as the `LifecycleModule`
 
 The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
 
-## Implementation Steps
+* `ServerLifecycle` which manages a Druid *process*, and
+* `ServiceLifecycle` which manages a Druid *service*.
 
-* Implement the bundle command mechanism. (Done)
-* Create a child injector for the shared-service modules. (Those in `makeInjectorWithModules()`). Not essential, but acts as a sanity check for the child injector idea.
-* Create a child injector per service derived from the above server injector.
-* Bundle command runs one service, handling server-level config and lifecycle.
-* Bundle command runs two services (broker, historical).
-* Documentation.
+(It is not clear if we need two classes, or just different uses of the current class.)
+
+Further, the `ServerRunnable`, despite its name, is really a *Service Runnable*. This code is at the server level:
+
+```java
+  public void run()
+  {
+    ...
+    final Lifecycle lifecycle = initLifecycle(injector);
+    lifecycle.join();
+```
+
+A service command should have two parts. The first just runs the service. The second runs a server with the service. When launching a single service, the same command handles both tasks. When launching multiple services, a new "composite" command handles the server tasks, while the service commands handle just the service tasks.
+
+## Development Steps
+
+A plan to implement the above might be:
+
+Verify that the child injector idea works as desired:
+
+* Child injector for a service (initially, everything in `makeInjectorWithModules()`.)
+* Two injectors: server (those modules listed in `makeInjectorWithModules()`) and service (those modules passed in as arguments.)
+
+Multiple service arguments.
