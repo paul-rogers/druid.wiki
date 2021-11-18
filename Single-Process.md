@@ -7,7 +7,7 @@ This section explains how Druid's service configuration works today.
 ### Main
 
 Druid code resides in a single Java jar file. Command line options choose which service to run. The entry point is [`org.apache.druid.cli.Main`](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/Main.java). Main is essentially a wrapper around the [`io.airlift.airline.Cli`](https://github.com/airlift/airline) abstraction (marked as deprecated by the
-[Airlift](https://github.com/airlift) project.)
+[Airlift](https://github.com/airlift) project). The work of each available option occurs in the "command" (runnable) selected by the CLI.
 
 The CLI configuration offers, as an option, "Run one of the Druid server types." So, our first challenge is to alter the CLI to run multiple server types.
 
@@ -45,12 +45,12 @@ Note that we list the command *classes* above: the CLI mechanism creates an inst
 
 ### Basic Guice Configuration
 
-Druid uses [Google Guice](https://github.com/google/guice) to manage dependencies. ([Tutorial](https://www.tutorialspoint.com/guice/index.htm)) Key points:
+Druid uses [Google Guice](https://github.com/google/guice) to manage dependencies. ([Tutorial](https://www.tutorialspoint.com/guice/index.htm)). Key points:
 
 * Configuration is done via an `Injector`. The "universe" of bindings available to an application is defined by that `Injector`. Fortunately, it appears Guice allows the creation of multiple, independent `Injector`s.
-* A `Module` is a collection of bindings. (Say more.)
+* A `Module` is a collection of [bindings](https://github.com/google/guice/wiki/Bindings).
 
-Configuration in Druid builds on Guice, Configuration starts with a "startup injector":
+Configuration starts with a "startup injector":
 
 ```java
     final Injector injector = GuiceInjectors.makeStartupInjector();
@@ -60,7 +60,7 @@ The startup injector provides a set of service-independent modules defined in [G
 
 `Jerseys` appears to be a global collection of JSR 311 implementations used to (define the REST API?)
 
-Next, the code connects the CLI mechanism with the Guice configuration:
+Next, the code connects the CLI mechanism with the startup Guice configuration:
 
 ```java
       final Runnable command = cli.parse(args);
@@ -70,7 +70,7 @@ Next, the code connects the CLI mechanism with the Guice configuration:
 
 Note that the code here and elsewhere is simplified: error handling and other non-essential cruft is removed.
 
-The `injectMembers` command works around the fact that the CLI created the instance (without dependency injection): we ask Guice to inject dependencies into member variables instead. At this point, all we can inject are the startup modules mentioned above. Hence, dependency injection here is still independent of the service. (The injection points may be service-specific, the objects injected are server-independent.) For example, for the base [ServerRunnable](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/ServerRunnable.java) class:
+The `injectMembers` method works around the fact that the CLI created the instance without dependency injection: we ask Guice to inject dependencies into member variables after creation. At this point, all we can inject are the startup modules mentioned above. Hence, dependency injection here is still independent of the service. For example, for the base [ServerRunnable](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/ServerRunnable.java) class:
 
 ```java
     @Inject
@@ -147,9 +147,26 @@ The `baseInjector` is the startup injector we saw injected above. The called met
   }
 ```
 
-Where the bulk of the method defines the default modules. The last line creates a new injector which essentially copies all modules from the startup injector, and adds a large set shared by all services. The good news is that each service gets its own injector, and so its own set of mappings. The bad news is that, if we allow multiple services to run, the common services will be duplicated across services, possibly resulting in multiple copies of objects which should be singletons.
+The second parameter is a list of modules specific to the service we want to run.
 
-It appears that one consequence of the above copying mechanism is that any objects created by the initialization injector won't be shared with the service injector: we may end up with two "singletons." Clearly, this can't be a problem in practice, else we'd have seen bugs. But, this may be something to keep in mind as we tinker with things in this project.
+The first line creates a module list with all the modules from the base (startup) injector. Copying modules results in recreating any singletons already defined. To work around this issue, the `ModuleList` constructor copies over some instances:
+
+```java
+    public ModuleList(Injector baseInjector)
+    {
+      this.baseInjector = baseInjector;
+      this.modulesConfig = baseInjector.getInstance(ModulesConfig.class);
+      this.jsonMapper = baseInjector.getInstance(Key.get(ObjectMapper.class, Json.class));
+      this.smileMapper = baseInjector.getInstance(Key.get(ObjectMapper.class, Smile.class));
+      this.modules = new ArrayList<>();
+    }
+```
+
+Open question: is there a reason for the above pattern rather than just creating a [child injector](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226)? Maybe the code above was written before Guice offered child injectors?
+
+The bulk of the method defines the default modules, asks the service to add its own modules, and includes any available extension modules.
+
+The last line creates a new injector which essentially copies all modules from the startup injector, and adds a large set shared by all services. The good news is that each service gets its own injector, and so its own set of mappings. The bad news is that, if we allow multiple services to run, the common services will be duplicated across services, possibly resulting in multiple copies of objects which should be singletons.
 
 The `getModules()` defines modules unique to each service. For example, for the [Historical](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/CliHistorical.java):
 
@@ -196,7 +213,7 @@ In other cases, we rely on some indirection. For example, for the segment walker
           binder.bind(ServerManager.class).in(LazySingleton.class);
 ```
 
-Which is implicitly bould to the `QuerySegmentWalker` interface in:
+Which is implicitly bound to the `QuerySegmentWalker` interface in:
 
 ```java
 public class QueryLifecycleFactory
@@ -216,6 +233,21 @@ As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`.
 ```
 
 Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. This seems to use [Guice linked bindings](https://github.com/google/guice/wiki/LinkedBindings). Again, this is not an issue if each service has its own injector (Guice map).
+
+### Druid Guice Extensions
+
+Druid adds several extensions to the basic Guice story. Most of these live in the [`ModuleList`](https://github.com/apache/druid/blob/master/server/src/main/java/org/apache/druid/initialization/Initialization.java#L436) class. `ModuleList` works with two injectors, the explicit `baseInjector`, and the to-be-created service injector. Essentially, each module added to `ModuleList` is injected with dependencies defined in the `baseInjector`, giving a module four stages of configuration:
+
+* Empty constructor (no configuration done here)
+* Member dependency injection from the base (startup) injector.
+* Guice-called `configure()` method in which the module adds its configuration to the target service injector.
+* Guice injects dependencies into other objects using the bindings defined in the module.
+
+In addition, the module list allows modules to be excluded via a configuration setting in [`ModulesConfig`](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ModulesConfig.java).
+
+The "default" (cross-service) modules are added to a `ModuleList` directly. The per-service modules are added first to a `List`, then copied into a `ModuleList`, ensuring that all modules go through the above process.
+
+### Lifecycle
 
 ### Property Configuration
 
