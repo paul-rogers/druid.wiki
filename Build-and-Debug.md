@@ -130,7 +130,10 @@ JVM Arguments: Here we want to doctor up the arguments we captured above. Pull o
 -Dfile.encoding=UTF-8
 -Djava.io.tmpdir=var/tmp
 -Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager
+--add-exports java.base/jdk.internal.perf=ALL-UNNAMED
 ```
+
+Add the last line if running in Java 11 or later.
 
 Some other settings you might want to use:
 
