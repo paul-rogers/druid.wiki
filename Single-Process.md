@@ -87,7 +87,27 @@ A service command should have two parts. The first just runs the service. The se
 ## Development Steps
 
 * Add the `bundle` CLI command. (Done)
-* Add the modified properties file handling. 
+* Add the modified properties file handling. (Done)
+* Child injector experiment. (See below)
+* Mechanism to manage per-service properties in per-service injector
+
+### Child injector experiment
+
+Goal is to have two-levels of properties, three levels of injectors, and to use injector inheritance.
+
+* Create startup injector as two levels: a (for now) empty root and a (for now) startup with the usual stuff
+* Mechanism to pass the root startup injector to the command
+* Command creates a child injector based on the (for now) empty root.
+* Test and resolve issues
+* Move properties from startup to child injector.
+* Remove property copying from `DruidSecondaryModule`
+* Test to see if inheritance works
+* Do the same for the other "copied" modules.
+* Test
+* Revise properties to shift back to startup injector. Add a properties provider to secondary. Secondary takes name and gets service props.
+* Test
+* Split service injector into shared, specific bits. Handle inheritance.
+* Test
 
 Verify that the child injector idea works as desired:
 
