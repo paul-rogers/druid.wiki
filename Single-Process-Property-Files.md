@@ -90,3 +90,16 @@ For normal operation, we retain the current behavior, except we tidy up handling
 * If the normal mechanism is to be used, include both `_common` and the service directory on the class path.
 * Load both files at startup time.
 * When creating the specific service injector, reuse the startup properties.
+
+## Other Issues
+
+Druid reports properties to the log on startup:
+
+```text
+2021-11-19T21:10:52,420 INFO [main] org.apache.druid.cli.CliBroker - Starting up with processors[12], memory[268,435,456], maxMemory[4,294,967,296]. Properties follow.
+2021-11-19T21:10:52,421 INFO [main] org.apache.druid.cli.CliBroker - * awt.toolkit: sun.lwawt.macosx.LWCToolkit
+2021-11-19T21:10:52,421 INFO [main] org.apache.druid.cli.CliBroker - * druid.broker.cache.populateCache: false
+...
+```
+
+Note, however, that startup has to be cross-service, but each service will have its own properties. This relates to the other topics for teasing apart per-server and per-service issues.
