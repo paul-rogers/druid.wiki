@@ -1,0 +1,92 @@
+This page discusses how Druid manages property files and how the behavior must change to support a [[Single Process]] Druid.
+
+## Property Configuration
+
+Druid allows configuration via a set of Java properties-style configuration files using Guice mechanisms:
+
+```java
+public class GuiceInjectors
+{
+  public static Collection<Module> makeDefaultStartupModules()
+  {
+    return ImmutableList.of(
+        ...
+        new PropertiesModule(Arrays.asList("common.runtime.properties", "runtime.properties")),
+```
+
+Here:
+
+* `common.runtime.properties` contains properties common to all Druid services (and to other Druid commands)
+* `runtime.properties` contains properties specific to a single service, such as historical.
+
+This is done by listing the property file directories as part of the class path. (See [[https://github.com/paul-rogers/druid/wiki/Build-and-Debug#configure-eclipse]].) To run a historical node, the following appear on the class path:
+
+```text
+$DRUID_HOME/conf/druid/single-server/micro-quickstart/historical
+$DRUID_HOME/conf/druid/single-server/micro-quickstart/_common
+```
+
+The `_common` folder contains the `common.runtime.properties` file with the common properties.
+
+Within `historical` we have `runtime.properties`. We can now see an issue with running multiple services: since the name `runtime.properties` is shared by all services, we allow only one service's config directory to appear in the class path. This means that the service chosen via the `server` CLI option is entirely dependent on the configuration directory added to the class path. In fact, we could even omit the service name and infer it from the class path directory, or from a property within the `runtime.properties` file. In fact, the launcher script does something like this. Consider the `main.config` file:
+
+```text
+org.apache.druid.cli.Main server historical
+```
+
+This allows the launcher script to pass along the proper command line option for the class path we've selected.
+
+## Property Naming
+
+One possible solution to a single-process Druid would be to combine all properties into a single file. In fact, Druid supports this mode with the `druid.properties.file` system property: `<druid> -Ddruid.properties.file=my.properties`. In this case we'd like the properties to be scoped by service type so different services can live in the same file. Some are:
+
+```text
+druid.historical.cache.useCache=true
+druid.historical.cache.populateCache=true
+```
+
+Unfortunately, many are not. From `historical/runtime.properties`:
+
+```text
+druid.service=druid/historical
+druid.plaintextPort=8083
+```
+
+The result is that we cannot mix properties for different services together in a single properties collection: each must have its own distinct properties map.
+
+## Property Visibility
+
+A key question to ask is when properties are used: do we need the service-specific properties before we start running the service itself? This is a difficult question since all startup modules have visibility to the both properties files listed above. This means we must look, case-by-case, to see which properties are actually used where. The [[Extensions|Single Process Extensions]] page discusses one use case.
+
+We must ensure that no "startup" module refers to configuration in the service-specific configuration file.
+
+## Candidate Revisions
+
+The configuration files are likely to be the most intrusive change. It appears that, today, a user can configure any Druid property in either the common configuration file or in the service-specific file. Once we run multiple services, this can no longer be true since the service-specific configuration must be visible only to the specific service, and not to the common startup logic.
+
+Since Druid today assumes that the service configuration file appears on the class path, we must change this for multi-service. Perhaps we can instead add the path to the root folder, such as `$DRUID_HOME/single-server/micro-quickstart`. If we do that, then Druid will run in two distinctive configurations:
+
+* Single-service mode: current class path with entires for common and service-specific configuration.
+* Bundled mode: class path contains the root configuration directory, code must work out the paths to the various files.
+
+However, the `_common` folder contains the `log4j2.xml` file as well, read by the logger. So, it seems that `_common` must remain on the class path, but the service directory can be inferred.
+
+## Workable Solution
+
+To work around the above limitations, we must work with the current property structure, but we cannot put the service configuration files on the class path. Instead, we must load them for each service individually.
+
+For bundled mode:
+
+* If `druid.properties.file` is used, the file must contain all properties, including those for specific services. Do not read the class path config files.
+* If the normal mechanism is to be used, include only `_common` on the class path.
+  * The `common.runtime.properties` file must exist. If not, raise an error.
+  * Load `common.runtime.properties` at startup. Use these properties to configure extensions, etc.
+  * Remember the directory in which `common.runtime.properties`. Assume this is the root of the property file tree.
+  * When we launch a service, and create its specific injector, create a new set of properties which include the service-specific properties.
+
+For normal operation, we retain the current behavior, except we tidy up handling of the `druid.properties.file` system property.
+
+* If `druid.properties.file` is used, the file must contain all properties, including those for desired service. Do not load any class path configuration files.
+* If the normal mechanism is to be used, include both `_common` and the service directory on the class path.
+* Load both files at startup time.
+* When creating the specific service injector, reuse the startup properties.
