@@ -1,11 +1,22 @@
 This page discusses how Druid uses Guice to configure services and how the behavior must change to support a [[Single Process]] Druid.
 
-## Basic Guice Configuration
+## Guice Basics
 
 Druid uses [Google Guice](https://github.com/google/guice) to manage dependencies. ([Tutorial](https://www.tutorialspoint.com/guice/index.htm)). Key points:
 
 * Configuration is done via an `Injector`. The "universe" of bindings available to an application is defined by that `Injector`. Fortunately, it appears Guice allows the creation of multiple, independent `Injector`s.
 * A `Module` is a collection of [bindings](https://github.com/google/guice/wiki/Bindings).
+
+## Druid Injection "Phases"
+
+Guice configuration in Druid happens in two phases.
+
+* Startup phase: only enough configuration is provided to prepare the CLI commands.
+* Service phase: substantial additional configuration is added specific to each service
+
+The challenge in this project is that, if we want to run multiple services, we must perform the service phase independently for each service.
+
+## Startup Injector
 
 Configuration starts with a "startup injector":
 
@@ -14,9 +25,6 @@ Configuration starts with a "startup injector":
 ```
 
 The startup injector provides a set of service-independent modules defined in [GuiceInjectors](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/GuiceInjectors.java). Since these are independent of services, we can safely ignore these modules for this project.
-
-`Jerseys` appears to be a global collection of JSR 311 implementations used to (define the REST API?)
-
 Next, the code connects the CLI mechanism with the startup Guice configuration:
 
 ```java
@@ -47,7 +55,50 @@ The `injectMembers` method works around the fact that the CLI created the instan
     private Injector injector;
 ```
 
-And in the `GuiceRunnable`[https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/GuiceRunnable.java] class:
+The list of entries in the startup injector is short:
+
+```text
+Key[type=com.google.inject.Stage, annotation=[none]]: InstanceBindingImpl
+Key[type=com.google.inject.Injector, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=java.util.logging.Logger, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=com.fasterxml.jackson.databind.ObjectMapper, annotation=[none]]: LinkedBindingImpl
+Key[type=com.fasterxml.jackson.databind.ObjectMapper, annotation=@org.apache.druid.guice.annotations.Json]: ProviderMethodProviderInstanceBindingImpl
+Key[type=com.fasterxml.jackson.databind.ObjectMapper, annotation=@org.apache.druid.guice.annotations.JsonNonNull]: ProviderMethodProviderInstanceBindingImpl
+Key[type=com.fasterxml.jackson.databind.ObjectMapper, annotation=@org.apache.druid.guice.annotations.Smile]: ProviderMethodProviderInstanceBindingImpl
+Key[type=java.util.Properties, annotation=[none]]: InstanceBindingImpl
+Key[type=javax.validation.Validator, annotation=[none]]: InstanceBindingImpl
+Key[type=org.skife.config.ConfigurationObjectFactory, annotation=[none]]: ProviderMethodProviderInstanceBindingImpl
+Key[type=com.google.common.base.Supplier<org.apache.druid.common.config.NullValueHandlingConfig>, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=org.apache.druid.common.config.NullValueHandlingConfig, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=com.google.common.base.Supplier<org.apache.druid.math.expr.ExpressionProcessingConfig>, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=org.apache.druid.math.expr.ExpressionProcessingConfig, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=com.google.common.base.Supplier<org.apache.druid.guice.ExtensionsConfig>, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=org.apache.druid.guice.ExtensionsConfig, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=com.google.common.base.Supplier<org.apache.druid.guice.ModulesConfig>, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=org.apache.druid.guice.ModulesConfig, annotation=[none]]: ProviderInstanceBindingImpl
+Key[type=org.apache.druid.guice.JsonConfigurator, annotation=[none]]: ConstructorBindingImpl
+Key[type=org.apache.druid.guice.DruidSecondaryModule, annotation=[none]]: ConstructorBindingImpl
+```
+
+Note the `Properties` key. See [[Properties\Single Process Property Files]] for more information.
+
+## Jersey Configuration
+
+`Jerseys` appears to be a global collection of JSR 311 implementations used to (define the REST API?)
+
+## Service Command Execution
+
+The following steps occur to start a service:
+
+* The CLI creates a command (runnable) for that service, but without Guice configuration.
+* `Main` injects dependencies into that command and runs the command.
+* The command creates a new per-service injector with two sets of resourcs:
+  * A set common to all services (but not used by other Druid CLI commands)
+  * A set unique to each service
+* The above process registers (what) with the `LifeCycle` class.
+* A miracle occurs, and the service starts running. (Details obviously needed.)
+
+The `GuiceRunnable`[https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/GuiceRunnable.java] class is the base class for all service commands. It receives the startup injector during command injection:
 
 ```java
   @Inject
@@ -57,33 +108,11 @@ And in the `GuiceRunnable`[https://github.com/apache/druid/blob/master/services/
   }
 ```
 
-Note that we inject the startup injector twice. Not sure if this is a bug or a feature.
-
-At this point the service command runs which is where the service-specific configuration happens.
-
-## Per-Server and Per-Service Configuration
-
-In a nutshell, the `Initialization.makeInjectorWithModules()` method must be split. The modules listed in that method are common to all services, while the modules defined in the `modules` parameter (created by `GuiceRunnable.getModules()`) must be defined per service.
-
-Fortunately, Guice 2.0 and later defines the idea of a [child injector](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226). The rough design is then to use three injectors:
-
-```text
-           initialization injector
-                     ^
-                     |
-               server injector 
-               ^            ^
-               |            |
-  broker injector          historical injector
-```
-
-In this way, objects which are different for each service go into the service injector; those which are for the server (and shared across multiple services) go into the server injector. The initialization injector exists. The server injector would be created as a child to hold the modules from `makeInjectorWithModules()` while the service injector is a child of the server injector which holds the modules created in `getModules()`. (The server injector is not absolutely necessary, presenting it just simplifies the discussion.)
-
-The trick is that some seemingly-shared resources (such as the `LifecycleModule`) hold state for a single service and so must be adjusted so that it can live in the service injector. (Which other modules are similar?)
+Note that we inject the startup injector twice: once here and once as a member variable. Not sure if this is a bug or a feature.
 
 ## Service Configuration
 
-Service configuration happens in `ServerRunnable.run()`:
+When the command is run, we do the detailed work of building the per-service injector, populating the lifecycle, and starting the service. This all happens in `ServerRunnable.run()`:
 
 ```java
   public void run()
@@ -124,9 +153,48 @@ The `baseInjector` is the startup injector we saw injected above. The called met
   }
 ```
 
-The second parameter is a list of modules specific to the service we want to run.
+The second parameter is a list of modules specific to the service we want to run. The bulk of the method:
 
-The first line creates a module list with all the modules from the base (startup) injector. Copying modules results in recreating any singletons already defined. To work around this issue, the `ModuleList` constructor copies over some instances:
+* Defines a list of modules common to each service.
+* Overrides above with the per-service modules.
+* Overrides the above list with extension modules.
+* Excludes any modules marked for exclusion in the properties file.
+* Creates a per-service injector.
+
+The above process creates a new injector separate from the startup injector. Most, but not all, resources in the startup injector end up in the per-service injector.
+
+Although Guice offers [injector inheritance](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226), the above code does not use it. (It is not clear if this is due to the Guice feature being added after the above code was written, or if Druid needs behavior different from that offered by Guice.)
+
+The last line creates a new injector which essentially copies all modules from the startup injector, and adds a large set shared by all services. The good news is that each service gets its own injector, and so its own set of mappings. The bad news is that, if we allow multiple services to run, the common services will be duplicated across services, possibly resulting in multiple copies of objects which should be singletons.
+
+The resulting injector contains many hundreds of keys, far too many to list here. It is easier to list those startup modules which *do not* appear in the per-service injector:
+
+```text
+com.google.common.base.Supplier<org.apache.druid.common.config.NullValueHandlingConfig>
+com.google.common.base.Supplier<org.apache.druid.guice.ExtensionsConfig>
+com.google.common.base.Supplier<org.apache.druid.guice.ModulesConfig>
+com.google.common.base.Supplier<org.apache.druid.math.expr.ExpressionProcessingConfig>
+org.apache.druid.common.config.NullValueHandlingConfig
+org.apache.druid.guice.DruidSecondaryModule
+org.apache.druid.guice.ExtensionsConfig
+org.apache.druid.guice.ModulesConfig
+org.apache.druid.math.expr.ExpressionProcessingConfig
+```
+
+Note that the `Properties` class does not appear in the list of differences, which means it was somehow added to the per-service injector. How?
+
+Note also that three resource above seem out of place: `ExpressionProcessingConfig`, `NullValueHandlingConfig`, `ExpressionProcessingConfig`: these seem more like runtime things than startup things. Another mystery.
+
+## `ModuleList`
+
+The `ModuleList` class is a bit more than a list:
+
+* Maintain a list of modules
+* Exclude modules marked for exclusion in the properties file.
+* Inject dependencies into each module (using the startup injector)
+* For Druid modules, gather Jackson modules.
+
+Module list grabs a few modules from the startup injector for its own use. However, it does not seem to copy startup injector modules to the new module list.
 
 ```java
     public ModuleList(Injector baseInjector)
@@ -139,11 +207,7 @@ The first line creates a module list with all the modules from the base (startup
     }
 ```
 
-Open question: is there a reason for the above pattern rather than just creating a [child injector](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226)? Maybe the code above was written before Guice offered child injectors?
-
-The bulk of the method defines the default modules, asks the service to add its own modules, and includes any available extension modules.
-
-The last line creates a new injector which essentially copies all modules from the startup injector, and adds a large set shared by all services. The good news is that each service gets its own injector, and so its own set of mappings. The bad news is that, if we allow multiple services to run, the common services will be duplicated across services, possibly resulting in multiple copies of objects which should be singletons.
+## Service-Specific Modules
 
 The `getModules()` defines modules unique to each service. For example, for the [Historical](https://github.com/apache/druid/blob/master/services/src/main/java/org/apache/druid/cli/CliHistorical.java):
 
@@ -210,6 +274,26 @@ As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`.
 ```
 
 Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. This seems to use [Guice linked bindings](https://github.com/google/guice/wiki/LinkedBindings). Again, this is not an issue if each service has its own injector (Guice map).
+
+## Per-Server and Per-Service Configuration
+
+In a nutshell, the `Initialization.makeInjectorWithModules()` method must be split. The modules listed in that method are common to all services, while the modules defined in the `modules` parameter (created by `GuiceRunnable.getModules()`) must be defined per service.
+
+Fortunately, Guice 2.0 and later defines the idea of a [child injector](https://github.com/google/guice/blob/master/core/src/com/google/inject/Injector.java#L226). The rough design is then to use three injectors:
+
+```text
+           initialization injector
+                     ^
+                     |
+               server injector 
+               ^            ^
+               |            |
+  broker injector          historical injector
+```
+
+In this way, objects which are different for each service go into the service injector; those which are for the server (and shared across multiple services) go into the server injector. The initialization injector exists. The server injector would be created as a child to hold the modules from `makeInjectorWithModules()` while the service injector is a child of the server injector which holds the modules created in `getModules()`. (The server injector is not absolutely necessary, presenting it just simplifies the discussion.)
+
+The trick is that some seemingly-shared resources (such as the `LifecycleModule`) hold state for a single service and so must be adjusted so that it can live in the service injector. (Which other modules are similar?)
 
 ## Druid Guice Extensions
 
