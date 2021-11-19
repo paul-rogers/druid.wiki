@@ -223,3 +223,11 @@ Druid adds several extensions to the basic Guice story. Most of these live in th
 In addition, the module list allows modules to be excluded via a configuration setting in [`ModulesConfig`](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ModulesConfig.java).
 
 The "default" (cross-service) modules are added to a `ModuleList` directly. The per-service modules are added first to a `List`, then copied into a `ModuleList`, ensuring that all modules go through the above process.
+
+### Service-Specific Injection
+
+The code already creates a new injector for the service to run. It uses an ad-hoc way to share objects and modules with the startup injector.
+
+* Determine if the current structure will work for for bundled services.
+* Add the per-service properties configuration.
+
