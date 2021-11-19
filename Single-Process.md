@@ -251,9 +251,34 @@ The "default" (cross-service) modules are added to a `ModuleList` directly. The 
 
 ### Property Configuration
 
-Druid allows configuration via a set of Java properties-style configuration files.
+Druid allows configuration via a set of Java properties-style configuration files using Guice mechanisms:
 
-(How are these mixed into Guice?)
+```java
+public class GuiceInjectors
+{
+  public static Collection<Module> makeDefaultStartupModules()
+  {
+    return ImmutableList.of(
+        ...
+        new PropertiesModule(Arrays.asList("common.runtime.properties", "runtime.properties")),
+```
+
+This means that the startup modules have visibility to the two properties files listed above. This is done by listing the property file directories as part of the class path. (See [[https://github.com/paul-rogers/druid/wiki/Build-and-Debug#configure-eclipse]].) To run a historical node, the following appear on the class path:
+
+```text
+$DRUID_HOME/conf/druid/single-server/micro-quickstart/historical
+$DRUID_HOME/conf/druid/single-server/micro-quickstart/_common
+```
+
+Within `_common` we have the `common.runtime.properties` file mentioned in the code.
+
+Within `historical` we have `runtime.properties`. We can now see an issue with running multiple services: since the name `runtime.properties` is shared by all services, we allow only one service's config directory to appear in the class path. This means that the service chosen via the `server` CLI option is entirely dependent on the configuration directory added to the class path. In fact, we could even omit the service name and infer it from the class path directory, or from a property within the `runtime.properties` file. In fact, this is true. Consider the `main.config` file:
+
+```text
+org.apache.druid.cli.Main server historical
+```
+
+This allows the driver script to pass along the proper command line option for the class path we've selected.
 
 ### Jetty Configuration
 
@@ -300,6 +325,7 @@ Further, the `LifecycleModule` class provides static methods that register class
 The analysis above suggests we must tackle three problems:
 
 * CLI revision to allow multiple services to be requested
+* Allow access to multiple configuration files
 * Separate the per-server configuration from per-service configuration
 * Separate the per-server lifecycle from the per-service lifecycle
 
@@ -343,6 +369,28 @@ In this way, objects which are different for each service go into the service in
 
 The trick is that some seemingly-shared resources (such as the `LifecycleModule`) hold state for a single service and so must be adjusted so that it can live in the service injector. (Which other modules are similar?)
 
+### Configuration Files
+
+The configuration files are likely to be the most intrusive change. It appears that, today, a user can configure any Druid property in either the common configuration file or in the service-specific file. Once we run multiple services, this can no longer be true since the service-specific configuration must be visible only to the specific service.
+
+We must also ensure that no "startup" module refers to configuration in the service-specific configuration file.
+
+Since Druid today assumes that the service configuration file appears on the class path, we must change this for multi-service. Perhaps we can instead add the path to the root folder, such as `$DRUID_HOME/single-server/micro-quickstart`. If we do that, then Druid will run in two distinctive configurations:
+
+* Single-service mode: current class path with entires for common and service-specific configuration.
+* Bundled mode: class path contains the root configuration directory, code must work out the paths to the various files.
+
+The `_common` folder contains the `log4j2.xml` file as well, read by the logger. So, it may be that `_common` must remain on the class path, but the service directory can be inferred.
+
+Possible solution:
+
+* For bundled mode, place only `_common` on the class path.
+* The startup configuration loads only `common.runtime.properties`.
+* For backward compatibility, if `runtime.properties` exists, load it, and remember the directory name.
+* If the bundle command is used, `runtime.properties` was found, and the bundle command includes a service other than the one on the class path, fail.
+* For both modes, if no `runtime.properties` was found, add a service properties module which will load it. Add this module to the service-specific injector.
+* When creating the service-specific injector, create a copy of the startup properties with service-specific properties added.
+
 ### Per-Server and Per-Service Configuration
 
 The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
@@ -366,7 +414,8 @@ A service command should have two parts. The first just runs the service. The se
 
 ## Development Steps
 
-A plan to implement the above might be:
+* Add the `bundle` CLI command. (Done)
+* Add the modified properties file handling. 
 
 Verify that the child injector idea works as desired:
 
