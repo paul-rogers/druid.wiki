@@ -84,6 +84,21 @@ The set of files in the file system can't change from startup to starting a serv
 
 In a single-process Druid, we have to consider what would happen if the user were to place the extensions list in a service-specific file. (Perhaps the user is smart enough to know that they need to load certain extensions only for the indexer, say.) In that case, in a single-process model, we'd only know about extensions from the common file, not from the service-specific files.
 
+While all this is true, the actual culprit is the [`ServiceLoader`](https://docs.oracle.com/javase/9/docs/api/java/util/ServiceLoader.html) mechanism which Druid uses: it requires a class to load. Hence, for each class we want to load (commands, modules), we have to do a scan of the extension jars.
+
+Some tools work around this by having a single service (the one identified in the service config file) that serves the various add-ons. In Druid's case, that might be commands and modules. It is probably too late to make that change for Druid.
+
+It looks like the code has an incomplete (abandoned?) implementation of a list of loaders separate from the list of extension classes:
+
+```java
+private static final ConcurrentHashMap<File, URLClassLoader> LOADERS_MAP;
+```
+
+However, this map is not actually populated. The solution was to populate the map, assuming doing so is sane based on the above analysis.
+
+* For a "traditional" single-service the list of modules can appear in either configuration file, and can differ per service.
+* For a single-process "bundled" run, the list of modules must appear in the common file, and will be the same for all services.
+
 ## Commands
 
 Extensions can provide commands. This means that some commands may be available *only* if, say, Druid runs with the historical config file on the class path. Or, in the worse case, the same extension name might provide different implementations for, say, the historical and ingest nodes. While such intricate behavior may not be used, it is possible in the current structure.
