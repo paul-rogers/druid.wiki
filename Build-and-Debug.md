@@ -131,9 +131,10 @@ JVM Arguments: Here we want to doctor up the arguments we captured above. Pull o
 -Djava.io.tmpdir=var/tmp
 -Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager
 --add-exports java.base/jdk.internal.perf=ALL-UNNAMED
+--add-exports jdk.management/com.sun.management.internal=ALL-UNNAMED
 ```
 
-Add the last line if running in Java 11 or later.
+Add the two lines if running in Java 11 or later.
 
 Some other settings you might want to use:
 
