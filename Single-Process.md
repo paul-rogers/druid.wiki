@@ -95,19 +95,25 @@ A service command should have two parts. The first just runs the service. The se
 
 Goal is to have two-levels of properties, three levels of injectors, and to use injector inheritance.
 
-* Create startup injector as two levels: a (for now) empty root and a (for now) startup with the usual stuff
-* Mechanism to pass the root startup injector to the command
-* Command creates a child injector based on the (for now) empty root.
-* Test and resolve issues
-* Move properties from startup to child injector.
-* Remove property copying from `DruidSecondaryModule`
-* Test to see if inheritance works
+* Create startup injector as two levels: a (for now) empty root and a (for now) startup with the usual stuff (Done)
+* Mechanism to pass the root startup injector to the command (just ask for the parent)
+* Command creates a child injector based on the (for now) empty root. (Done)
+* Test and resolve issues (Done)
+* Move properties from startup to child injector. (Done)
+* Remove property copying from `DruidSecondaryModule` (Done)
+* Test to see if inheritance works (Done)
 * Do the same for the other "copied" modules.
 * Test
 * Revise properties to shift back to startup injector. Add a properties provider to secondary. Secondary takes name and gets service props.
 * Test
 * Split service injector into shared, specific bits. Handle inheritance.
 * Test
+
+As expected, things are not quite as easy as it looks:
+
+* The Jackson stuff is build twice: once in the startup injector (based on defaults?) and a second time in the secondary injector (based on extensions?)
+* The `Config` thing doesn't seem to want to work properly
+* The real challenge is with module overrides
 
 Verify that the child injector idea works as desired:
 
