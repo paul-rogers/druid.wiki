@@ -88,13 +88,7 @@ While all this is true, the actual culprit is the [`ServiceLoader`](https://docs
 
 Some tools work around this by having a single service (the one identified in the service config file) that serves the various add-ons. In Druid's case, that might be commands and modules. It is probably too late to make that change for Druid.
 
-It looks like the code has an incomplete (abandoned?) implementation of a list of loaders separate from the list of extension classes:
-
-```java
-private static final ConcurrentHashMap<File, URLClassLoader> LOADERS_MAP;
-```
-
-However, this map is not actually populated. The solution was to populate the map, assuming doing so is sane based on the above analysis.
+The solution was to load the list of jars once, assuming doing so is sane based on the above analysis, but scan them for each extension class.
 
 * For a "traditional" single-service the list of modules can appear in either configuration file, and can differ per service.
 * For a single-process "bundled" run, the list of modules must appear in the common file, and will be the same for all services.
@@ -103,7 +97,7 @@ However, this map is not actually populated. The solution was to populate the ma
 
 Extensions can provide commands. This means that some commands may be available *only* if, say, Druid runs with the historical config file on the class path. Or, in the worse case, the same extension name might provide different implementations for, say, the historical and ingest nodes. While such intricate behavior may not be used, it is possible in the current structure.
 
-### Stricter Configuration
+## Stricter Configuration?
 
 To run multiple services, require that the class path contain only the common configuration file. Thus, only extensions defined in that file will be available to add commands.
 
@@ -113,3 +107,25 @@ Thus, the rules for single-process Druid are:
 * Extensions defined in a service-specific configuration file will be available when run in "classic" mode, but not in single-process mode. To use them in single-process mode, move them to the common file.
 
 The challenge here will be if there are any extensions which must *only* be loaded for one service type, say a historical, but not an ingest node. Such extensions will not be compatible with the multi-service mode.
+
+## Extension Phases?
+
+One possible solution is to allow extensions to be marked with the phase in which they are to be used. Commands need not be marked.
+
+* Those modules which are common to all services, and should be loaded in the base injector, are marked with `@Common`.
+* Those which should be duplicated per service are marked with `@Service`.
+* Unmarked modules are assumed to be... `@Common`?
+
+Within Druid itself, we split the logic into two parts:
+
+* The list of "default" modules becomes the list of common modules.
+* No need (nor will it work for services to override common resources, since then they are not common.
+* Service-provided modules go into a service derived injector.
+
+## Detecting Conflicts
+
+When we try to build a child injector, Guice will fail if we try to overwrite a parent key. Thus, for standard Druid, we'll get a strong signal if we do something wrong.
+
+The risk, however, are extensions. They two will be flagged by Guice, but not during development, only in testing (or worse, in production.)
+
+Because of this risk, we may have to provide two systems: traditional and bundled. Traditional is the default so things work as today. Bundled is experimental and optional, so that extension failures an be handled over time.
