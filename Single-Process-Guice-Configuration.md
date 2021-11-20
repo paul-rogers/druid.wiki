@@ -7,12 +7,13 @@ Druid uses [Google Guice](https://github.com/google/guice) to manage dependencie
 * Configuration is done via an `Injector`. The "universe" of bindings available to an application is defined by that `Injector`. Fortunately, it appears Guice allows the creation of multiple, independent `Injector`s.
 * A `Module` is a collection of [bindings](https://github.com/google/guice/wiki/Bindings).
 
+
 ## Druid Injection "Phases"
 
 Guice configuration in Druid happens in two phases.
 
 * Startup phase: only enough configuration is provided to prepare the CLI commands.
-* Service phase: substantial additional configuration is added specific to each service
+* Service phase: substantial additional configuration is added specific to each service, as well as selected resources from the startup phase.
 
 The challenge in this project is that, if we want to run multiple services, we must perform the service phase independently for each service.
 
@@ -80,7 +81,7 @@ Key[type=org.apache.druid.guice.JsonConfigurator, annotation=[none]]: Constructo
 Key[type=org.apache.druid.guice.DruidSecondaryModule, annotation=[none]]: ConstructorBindingImpl
 ```
 
-Note the `Properties` key. See [[Properties\Single Process Property Files]] for more information.
+Note the `Properties` key. See [[Properties|Single Process Property Files]] for more information.
 
 ## Jersey Configuration
 
@@ -181,9 +182,41 @@ org.apache.druid.guice.ModulesConfig
 org.apache.druid.math.expr.ExpressionProcessingConfig
 ```
 
-Note that the `Properties` class does not appear in the list of differences, which means it was somehow added to the per-service injector. How?
-
 Note also that three resource above seem out of place: `ExpressionProcessingConfig`, `NullValueHandlingConfig`, `ExpressionProcessingConfig`: these seem more like runtime things than startup things. Another mystery.
+
+## `DruidSecondaryModule`
+
+Note that, in the list of resource differences above, the `Properties` class does not appear in the list of differences, which means it was somehow added to the per-service injector. How? The answer is the `DruidSecondaryModule` class.
+
+```java
+public class DruidSecondaryModule implements Module
+{
+  ...
+
+  @Inject
+  public DruidSecondaryModule(
+      Properties properties,
+      ConfigurationObjectFactory factory,
+      @Json ObjectMapper jsonMapper,
+      @JsonNonNull ObjectMapper jsonMapperOnlyNonNullValueSerialization,
+      @Smile ObjectMapper smileMapper,
+      Validator validator
+  )
+  ...
+
+  @Override
+  public void configure(Binder binder)
+  {
+    binder.install(new DruidGuiceExtensions());
+    binder.bind(Properties.class).toInstance(properties);
+    binder.bind(ConfigurationObjectFactory.class).toInstance(factory);
+    binder.bind(ObjectMapper.class).to(Key.get(ObjectMapper.class, Json.class));
+    binder.bind(Validator.class).toInstance(validator);
+    binder.bind(JsonConfigurator.class);
+  }
+```
+
+Essentially, this module uses dependencies to capture those resources from the startup injector which should appear in the "secondary" per-service injector. This result in an asymmetry: items that are provided as modules in startup are bound as specific resources here. Nevertheless, we see how the `Properties` object makes its way from the startup injector to the secondary injector.
 
 ## `ModuleList`
 
@@ -206,6 +239,28 @@ Module list grabs a few modules from the startup injector for its own use. Howev
       this.modules = new ArrayList<>();
     }
 ```
+
+## Module Overrides
+
+Druid makes heavy use of module "overrides": allowing one bit of code to replace resources defined by another bit. In particular:
+
+* The startup injector defines Jackson configuration which is ad-hoc overridden in `DruidSecondaryModule` by providing revised versions of the resource available in the startup injector.
+* The `common.runtime.properties` file defines properties which can be overridden by the service-specific `runtime.properties` file.
+* The `Initialization` class defines a set of "default" modules which can be overridden by the service-specific `getModules()` list.
+* Extensions can override any of the default or per-service modules.
+* Configuration properties can remove any module defined in the default, per-service, and extension modules.
+
+In an ideal world, overrides would be dynamic: each layer defines its resources, and the lower level overrides some of them, while adding new ones. Fortunately, the `Properties` system works that way. Unfortunately, Guice doesn't (probably for good reasons having to do with dependencies.)
+
+`DruidSecondaryModule` is a special case: it seems to reconfigure (?) Jackson based on resources that have become available in the per-service configuration. This presents a challenge similar to the one described next.
+
+Guice provides injector inheritance, but "No key may be bound by both an injector and one of its ancestors." Instead, Guice provides `Modules.override` which "creates a module that overlays override modules over the given modules." Thus, overrides are done "statically" via the list of modules, not "dynamically" in the injector.
+
+The default modules appear to include many that should be created once: security, storage, etc. These would seem to be candidates for the common, shared injector. However, any module can be overridden by a service or an extension. This results in a (perhaps hypothetical) case in which the default resources define a singleton which is defined differently for, say, the broker vs. the historical. The module is shared, but the resource is specific. Since the broker (say) depends on the default behavior, and the historical (say) depends on its own override, the default behavior cannot appear in a common parent injector: we'd end up with a key conflict. Instead, the common resource has to be defined in the broker-specific injector.
+
+However, in the normal case (security and storage again), we probably do only want one shared instance. The question is: how can we know the difference between these two cases? We'd want to create the common modules before we create the per-service modules. But, we need to know the set of per-service modules to know which common modules to push into the per-service list.
+
+This is the truly hard problem for this project!
 
 ## Service-Specific Modules
 
