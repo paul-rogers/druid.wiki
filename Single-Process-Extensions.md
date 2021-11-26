@@ -1,8 +1,14 @@
 This page discusses how Druid supports extensions and how it must change to support a [[Single Process]] Druid.
 
-## Extensions
+Druid provides a [robust extension system](https://druid.apache.org/docs/latest/development/modules.html) based on Guice modules. Configuration of extensions works fine in a single-service environment, but presents challenges in a multi-service environment.
 
-Druid provides a rich extensions mechanism. Configuration of extensions works fine in a single-service environment, but presents challenges in a multi-service environment.
+TODO: Update the documentation linked above:
+
+* Make clear that `DruidModule` is a Guice module. Point to the Guice docs.
+* Make clear that the config file is from `ServiceLoader`. Point to the Java docs.
+* Explain the "Jerseys" thing.
+
+## Extensions
 
 The [`ExtensionsConfig](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ExtensionsConfig.java) class has dependencies on config file properties. In the normal context, the properties can be set either the common file (for extensions visible to all services) or in the service-specific file. If in the service=specific, then an extension will only be available for that single service.
 
@@ -129,3 +135,11 @@ When we try to build a child injector, Guice will fail if we try to overwrite a 
 The risk, however, are extensions. They two will be flagged by Guice, but not during development, only in testing (or worse, in production.)
 
 Because of this risk, we may have to provide two systems: traditional and bundled. Traditional is the default so things work as today. Bundled is experimental and optional, so that extension failures an be handled over time.
+
+## Possible Solution
+
+The [documentation](https://druid.apache.org/docs/latest/development/modules.html) lists the kinds of extensions supported. We want to ensure that existing code mostly works unchanged. So, perhaps:
+
+* Add a new annotation to mark the service where an extension should be used. If not marked, assume it is common.
+* Load override common modules with the common extensions.
+* Build a separate child injector with service-specific modules. Override only with extensions labeled for that service.
