@@ -6,54 +6,8 @@ Below is a list of areas of Druid that are affected by the multi-service concept
 * [[Property Files|Single Process Property Files]]
 * [[Extensions|Single Process Extensions]]
 * [[Guice Configuration|Single Process Guice Configuration]]
+* [[Lifecycle|Single Process Lifecycle]]
 * [[Web Apps|Single Process Jetty]]
-
-## Open Topics
-
-The following are topics still to investigate.
-
-### Lifecycle
-
-
-### Jetty Configuration
-
-Druid uses the Jetty server to manage REST requests. The `JettyServerModule`(https://github.com/apache/druid/blob/master/server/src/main/java/org/apache/druid/server/initialization/jetty/JettyServerModule.java) class configures and manages the Jetty server. It is one of the modules added during pre-command initialization, and is thus shared by all services.
-
-The Jetty server itself is started via the `Lifecycle` class, as a `Handler`:
-
-```java
-    lifecycle.addHandler(
-        new Lifecycle.Handler()
-        {
-          @Override
-          public void start() throws Exception
-          {
-            log.debug("Starting Jetty Server...");
-```
-
-As a result, it would seem that if we run multiple services, we would (perhaps) have multiple lifecycles, and thus multiple Jetty servers. This suggests that, to run multiple services, we must have an overall lifecycle that manages Jetty (among other things), with a "child" lifecycle to manage each service.
-
-### Service Lifecycle
-
-The [`Lifecycle`](https://github.com/apache/druid/blob/master/core/src/main/java/org/apache/druid/java/util/common/lifecycle/Lifecycle.java) class manages the set of objects for a service.
-
-The `GuiceRunnable.initLifecycle()` method, implemented on each service CLI object, assumes it is managing the *only* service in a JVM. For example:
-
-* It logs information about memory and CPU resources.
-* It lists all the configuration properties.
-* It configures the (global) logger.
-
-To run multiple services, this concept must be split to have one process manager (which does the above) along with a separate service manager (which handles many other tasks.) This is more than just a "wiring" task.
-
-The lifecycle itself is created through Guice, which maintains a singlton instance:
-
-```java
-      final Lifecycle lifecycle = injector.getInstance(Lifecycle.class);
-```
-
-The call happens early enough that all services must use the same class, which is good. Unfortunately, if multiple services were run in the same process, they would also use the same `Lifecycle` instance, which is not so good. Thus, perhaps we'd want to register a "lifecycle factory" to be able to manage multiple instances.
-
-Further, the `LifecycleModule` class provides static methods that register classes with both the lifecycle and Guice. This class assumes that Guice holds our one and only `Lifecycle` instance.
 
 ## Approach
 
@@ -92,9 +46,11 @@ A service command should have two parts. The first just runs the service. The se
 * Child injector experiment. (See below)
 * Mechanism to manage per-service properties in per-service injector
 
-### Child injector experiment
+### Child injector experiment - Not practical
 
 Goal is to have two-levels of properties, three levels of injectors, and to use injector inheritance.
+
+Partial results showed that this approach would be difficult: Druid makes many assumptions about Guice configuration which are violated when we move to multiple injectors. See the [[Guice Configuration|Single Process Guice Configuration]] page for details.
 
 * Create startup injector as two levels: a (for now) empty root and a (for now) startup with the usual stuff (Done)
 * Mechanism to pass the root startup injector to the command (just ask for the parent)
@@ -112,7 +68,7 @@ Goal is to have two-levels of properties, three levels of injectors, and to use 
 
 As expected, things are not quite as easy as it looks:
 
-* The Jackson stuff is build twice: once in the startup injector (based on defaults?) and a second time in the secondary injector (based on extensions?)
+* The Jackson stuff is built twice: once in the startup injector (based on defaults?) and a second time in the secondary injector (based on extensions?)
 * The `Config` thing doesn't seem to want to work properly
 * The real challenge is with module overrides
 
@@ -120,5 +76,3 @@ Verify that the child injector idea works as desired:
 
 * Child injector for a service (initially, everything in `makeInjectorWithModules()`.)
 * Two injectors: server (those modules listed in `makeInjectorWithModules()`) and service (those modules passed in as arguments.)
-
-Multiple service arguments.
