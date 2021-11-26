@@ -8,6 +8,14 @@ Below is a list of areas of Druid that are affected by the multi-service concept
 * [[Guice Configuration|Single Process Guice Configuration]]
 * [[Lifecycle|Single Process Lifecycle]]
 * [[Web Apps|Single Process Jetty]]
+* [[Modules|Single Process Modules]]
+
+### Open Issues
+
+Additional topics to investigate:
+
+* Service announcements
+* Zookeeper
 
 ## Approach
 
