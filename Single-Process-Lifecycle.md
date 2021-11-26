@@ -21,3 +21,24 @@ The lifecycle itself is created through Guice, which maintains a singleton insta
 The call happens early enough that all services must use the same class, which is good. Unfortunately, if multiple services were run in the same process, they would also use the same `Lifecycle` instance, which is not so good. Thus, perhaps we'd want to register a "lifecycle factory" to be able to manage multiple instances.
 
 Further, the `LifecycleModule` class provides static methods that register classes with both the lifecycle and Guice. This class assumes that Guice holds our one and only `Lifecycle` instance.
+
+### Per-Server and Per-Service Configuration
+
+The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
+
+* `ServerLifecycle` which manages a Druid *process*, and
+* `ServiceLifecycle` which manages a Druid *service*.
+
+(It is not clear if we need two classes, or just different uses of the current class.)
+
+Further, the `ServerRunnable`, despite its name, is really a *Service Runnable*. This code is at the server level:
+
+```java
+  public void run()
+  {
+    ...
+    final Lifecycle lifecycle = initLifecycle(injector);
+    lifecycle.join();
+```
+
+A service command should have two parts. The first just runs the service. The second runs a server with the service. When launching a single service, the same command handles both tasks. When launching multiple services, a new "composite" command handles the server tasks, while the service commands handle just the service tasks.
