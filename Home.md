@@ -9,6 +9,7 @@ Projects
 
 * [[Query Profile]]
 * [[Single Process]]
+* [[ZooKeeper Replacement]]
 
 Helpful Resources
 
