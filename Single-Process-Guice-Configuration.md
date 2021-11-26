@@ -330,7 +330,54 @@ As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`.
 
 Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. This seems to use [Guice linked bindings](https://github.com/google/guice/wiki/LinkedBindings). Again, this is not an issue if each service has its own injector (Guice map).
 
-## Per-Server and Per-Service Configuration
+## Druid Guice Extensions
+
+Druid adds several extensions to the basic Guice story. Most of these live in the [`ModuleList`](https://github.com/apache/druid/blob/master/server/src/main/java/org/apache/druid/initialization/Initialization.java#L436) class. `ModuleList` works with two injectors, the explicit `baseInjector`, and the to-be-created service injector. Essentially, each module added to `ModuleList` is injected with dependencies defined in the `baseInjector`, giving a module four stages of configuration:
+
+* Empty constructor (no configuration done here)
+* Member dependency injection from the base (startup) injector.
+* Guice-called `configure()` method in which the module adds its configuration to the target service injector.
+* Guice injects dependencies into other objects using the bindings defined in the module.
+
+In addition, the module list allows modules to be excluded via a configuration setting in [`ModulesConfig`](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ModulesConfig.java).
+
+The "default" (cross-service) modules are added to a `ModuleList` directly. The per-service modules are added first to a `List`, then copied into a `ModuleList`, ensuring that all modules go through the above process.
+
+## Coordinator-as-Overlord Option
+
+Druid allows the coordinator and overlord to run within a single process by setting the `druid.coordinator.asOverlord.enabled` property. This is done by launching Druid with `server coordinator` and using the configuration property to also request running as Overlord. Module configuration within the coordinator does:
+
+* Create a "wrapper" module with all the coordinator modules.
+* If running as Overlord, create another wrapper module with all the Overlord modules.
+* Exclude the common `LookupSerdeModule` module.
+* Overlord properties are copied into the coordinator's `runtime.properties` file, and the config directory is called `coordinator-overlord`.
+* Both the Overlord and Coordinator endpoints are bound to the Coordinator's port (there is no separate port for the Overlord.)
+
+This approach raises questions:
+
+* Why create the "wrapper" modules rather than just adding the service modules to the single big list?
+* Why remove the `LookupSerdeModule` rather than relying on the override logic to do this for us?
+* How is the service name and port bound if we can't use the global `servicePort` and `tlsServicePort` bindings?
+
+## Single-Injector Solution
+
+The multi-inector approach (see below) turns out to be rather too invasive. An alternative is to entertain a single injector solution: all services are configured via a single "uber" injector. Some challenges to resolve for this approach are:
+
+* The same key is used to bind different resources for different services. The current design relies on different configs in different processes to resolve conflicts in these "global" bindings.
+* The same "properties" key is used to bind different configuration for different services. Each service reuses the same property names (such as `druid.service`), and again relies on different processes to disambiguate the otherwise-duplicated names. (See [Properties|Single Process Property Files]] for a possible solution.)
+
+### Evolution
+
+Steps to move in this direction:
+
+* Revert ill-fated split injector approach.
+* Instrument the Guice override mechanism to capture conflicts.
+* Apply the above to the combined coordinator/overlord config. (Which, fortunately, is the default for `micro-quickstart`.)
+* Refactor coordinator and overlord to build a single module list.
+* Let override remove the duplicate module.
+* Modify to run the two services on distinct ports. (Needs Jetty, announcer support first.)
+
+## Alternative - Per-Server and Per-Service Configuration
 
 In a nutshell, the `Initialization.makeInjectorWithModules()` method must be split. The modules listed in that method are common to all services, while the modules defined in the `modules` parameter (created by `GuiceRunnable.getModules()`) must be defined per service.
 
@@ -350,23 +397,19 @@ In this way, objects which are different for each service go into the service in
 
 The trick is that some seemingly-shared resources (such as the `LifecycleModule`) hold state for a single service and so must be adjusted so that it can live in the service injector. (Which other modules are similar?)
 
-## Druid Guice Extensions
-
-Druid adds several extensions to the basic Guice story. Most of these live in the [`ModuleList`](https://github.com/apache/druid/blob/master/server/src/main/java/org/apache/druid/initialization/Initialization.java#L436) class. `ModuleList` works with two injectors, the explicit `baseInjector`, and the to-be-created service injector. Essentially, each module added to `ModuleList` is injected with dependencies defined in the `baseInjector`, giving a module four stages of configuration:
-
-* Empty constructor (no configuration done here)
-* Member dependency injection from the base (startup) injector.
-* Guice-called `configure()` method in which the module adds its configuration to the target service injector.
-* Guice injects dependencies into other objects using the bindings defined in the module.
-
-In addition, the module list allows modules to be excluded via a configuration setting in [`ModulesConfig`](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ModulesConfig.java).
-
-The "default" (cross-service) modules are added to a `ModuleList` directly. The per-service modules are added first to a `List`, then copied into a `ModuleList`, ensuring that all modules go through the above process.
-
 ### Service-Specific Injection
 
 The code already creates a new injector for the service to run. It uses an ad-hoc way to share objects and modules with the startup injector.
 
 * Determine if the current structure will work for for bundled services.
 * Add the per-service properties configuration.
+
+### Investigation Results - Not Practical
+
+This approach, while elegant, did not turn out to work in practice because of the way Druid is designed:
+
+* The `Lifecycle` is a shared server-level resource. As services are configured, they add items to the lifecycle, which registers them in a Guice multi-binding. However, if the key has been registered in a base injector, it cannot be changed in a service-specific child injector. And, if it hasn't been registered in the base injector, it seems some code will fail. (Details needed.)
+* Modules depend on one another. Service-specific modules inject resources that common modules need. This can't be done if the common injector is finalized before the service-specific injectors. To create the common injector, the Guice must have visibility to the service resources. Yet, in a split-injector model, service-specific resources are not visible to the common injector.
+
+In short, Druid is not designed for a split injector: there are too many dependencies. Going down this route is likely possible, but would entail rather more work than is practical.
 
