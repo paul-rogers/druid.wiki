@@ -103,3 +103,34 @@ Druid reports properties to the log on startup:
 ```
 
 Note, however, that startup has to be cross-service, but each service will have its own properties. This relates to the other topics for teasing apart per-server and per-service issues.
+
+## Alternative: Enhanced Property System
+
+Some key issues to overcome include:
+
+* Properties reside in multiple files in multiple directories.
+* Names vary: there is a combined `coordinator-overlord` name when those two services are combined.
+* Names are duplicated: `druid.service` and `druid.plaintextPort` for example.
+* Properties are pooled and injected into services which need them.
+* Properties are defined within Druid itself: `servicePort` and `tlsServicePort`. Such names are duplicated across services so the one-and-only Jetty knows where to find them.
+
+This leads to a possible solution: a revised property abstraction.
+
+* Instead of binding `Properties` to Guice's property injector, bind a new class.
+* Require that all non-global properties are prefixed by service. `druid.service` becomes `druid.broker.service`, etc.
+* The property abstraction manages loading of properties in various ways, and adds the service prefix based on directories. 
+* Have the property system resolve names based on some rules.
+
+Some of this works only once the Jetty-based web server can handle multiple connectors.
+
+### Evolution
+
+How can the above be done step-by-step?
+
+* Replace `Properties` with a new abstraction that, for now, just mimics `Properties`.
+* Add logic to create prefixed names from unprefixed names.
+* Allow both prefixed and unprefixed names for service-specific properties.
+* Add service prefixes where easily done now. Note the challenges.
+* Resolve challenges.
+* Modify property service to warn when accessing non-prefixed names. Resolve issues.
+* Enforce prefixed names.
