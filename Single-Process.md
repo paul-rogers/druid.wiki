@@ -6,6 +6,7 @@ Below is a list of areas of Druid that are affected by the multi-service concept
 * [[Property Files|Single Process Property Files]]
 * [[Extensions|Single Process Extensions]]
 * [[Guice Configuration|Single Process Guice Configuration]]
+* [[Web Apps|Single Process Jetty]]
 
 ## Open Topics
 
