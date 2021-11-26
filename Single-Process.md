@@ -18,27 +18,6 @@ The analysis above suggests we must tackle several problems.
 * Separate the per-server configuration from per-service configuration
 * Separate the per-server lifecycle from the per-service lifecycle
 
-### Per-Server and Per-Service Configuration
-
-The `Lifecycle` explained above appears to make assumptions that it a single instance exists per Java process, and that it manages a single service. We must split this concept into two:
-
-* `ServerLifecycle` which manages a Druid *process*, and
-* `ServiceLifecycle` which manages a Druid *service*.
-
-(It is not clear if we need two classes, or just different uses of the current class.)
-
-Further, the `ServerRunnable`, despite its name, is really a *Service Runnable*. This code is at the server level:
-
-```java
-  public void run()
-  {
-    ...
-    final Lifecycle lifecycle = initLifecycle(injector);
-    lifecycle.join();
-```
-
-A service command should have two parts. The first just runs the service. The second runs a server with the service. When launching a single service, the same command handles both tasks. When launching multiple services, a new "composite" command handles the server tasks, while the service commands handle just the service tasks.
-
 ## Development Steps
 
 * Add the `bundle` CLI command. (Done)
