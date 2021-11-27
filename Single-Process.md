@@ -16,6 +16,7 @@ Additional topics to investigate:
 
 * Service announcements
 * Zookeeper
+* `DruidNode`
 
 ## Approach
 
