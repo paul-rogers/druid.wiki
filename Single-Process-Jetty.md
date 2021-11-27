@@ -16,6 +16,12 @@ The Jetty server itself is started via the `Lifecycle` class, as a `Handler`:
             log.debug("Starting Jetty Server...");
 ```
 
+## Modules
+
+The `JettyServerModule` initializes the Jetty server with the assistance of the `DruidGuiceContainer` which is an extension of `GuiceContainer`: "A Servlet or Filter for deploying root resource classes with Guice integration." The `DruidGuiceContainer` is bound to the root URL.
+
+Since Druid servers each listen on a separate port (except in the Coordinator/Overlord merger), we rely on each Jetty server being bound to the proper port. However, in the proposed single-server case, we'd want a single Jetty servers with multiple connectors, each registered to the resources for one service.
+
 ## Solutions
 
 As a result of the above, it would seem that if we run multiple services, we would (perhaps) have multiple lifecycles, and thus multiple Jetty servers. This suggests that, to run multiple services, we must have an overall lifecycle that manages Jetty (among other things), with a "child" lifecycle to manage each service.
