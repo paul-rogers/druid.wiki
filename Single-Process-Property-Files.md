@@ -1,4 +1,4 @@
-This page discusses how Druid manages property files and how the behavior must change to support a [[Single Process]] Druid.
+This page discusses how Druid manages properties and how the behavior must change to support a [[Single Process]] Druid.
 
 ## Property Configuration
 
@@ -59,6 +59,79 @@ The result is that we cannot mix properties for different services together in a
 A key question to ask is when properties are used: do we need the service-specific properties before we start running the service itself? This is a difficult question since all startup modules have visibility to the both properties files listed above. This means we must look, case-by-case, to see which properties are actually used where. The [[Extensions|Single Process Extensions]] page discusses one use case.
 
 We must ensure that no "startup" module refers to configuration in the service-specific configuration file.
+
+## `JsonConfigProvider`
+
+The [`JsonConfigProvider`](https://github.com/apache/druid/blob/master/core/src/main/java/org/apache/druid/guice/JsonConfigProvider.java) class is used throughout the code to "provide a singleton value of some type from `Properties` bound in Guice." Basically, it maps a property prefix string to a singleton object defined in Guice.
+
+> An example might be if the `DruidServerConfig`  class were
+>
+> ```java
+>   public class DruidServerConfig
+>   {
+>     @JsonProperty @NotNull public String hostname = null;
+>     @JsonProperty @Min(1025) public int port = 8080;
+>   }
+> ```
+>
+> And your `Properties` object had in it
+>
+> ```text
+>   druid.server.hostname=0.0.0.0
+>   druid.server.port=3333
+> ```
+>
+> Then this would bind a singleton instance of a `DruidServerConfig` object with `hostname = "0.0.0.0"` and `port = 3333`.
+
+Here is a typical example:
+
+```java
+public class ServerModule implements Module
+{ ...
+  public void configure(Binder binder)
+  {
+    JsonConfigProvider.bind(binder, ZK_PATHS_PROPERTY_BASE, ZkPathsConfig.class);
+    JsonConfigProvider.bind(binder, "druid", DruidNode.class, Self.class);
+  }
+```
+
+## Config Magic
+
+Druid uses the [Config-Magic](https://github.com/brianm/config-magic) implementation to create some config objects via the `ConfigProvider`(https://github.com/apache/druid/blob/master/core/src/main/java/org/apache/druid/guice/ConfigProvider.java) class. Config Magic seems to be a non-Guice way to create and populate config objects from a `Properties` object.
+
+`ConfigProvider` appears to be a Guice-compatible wrapper around config magic which also allows substitutions of property values.
+
+Example: the module:
+
+```java
+public class DruidProcessingConfigModule implements Module
+{
+
+  @Override
+  public void configure(Binder binder)
+  {
+    ConfigProvider.bind(binder, DruidProcessingConfig.class, ImmutableMap.of("base_path", "druid.processing"));
+  }
+}
+```
+
+The configured class:
+
+```java
+public abstract class DruidProcessingConfig ...
+{
+  @Config({"druid.computation.buffer.size", "${base_path}.buffer.sizeBytes"})
+  public HumanReadableBytes intermediateComputeSizeBytesConfigured()
+  {
+    return DEFAULT_PROCESSING_BUFFER_SIZE_BYTES;
+  }
+```
+
+Here, the `@Config` annotation says to first look at `druid.computation.buffer.size`. If not found, look at `${base_path}.buffer.sizeBytes`. If still not found, use the default. Notice the substitution above.
+
+Config Magic does not inject values like Guice. Instead, it generates a new class (or object) that provides the values. The [example](https://github.com/brianm/config-magic) shows an interface as the item that defines the properties, then the config factory creates a concrete class. The documentation is a decade old. Seems that the version Druid uses also allow the input to be a class that provides concrete implementations for the values which are used if no property value can be found. That is, Config Magic won't generate a method for a property value that is undefined, and for which a base class implementation exists.
+
+One result is that objects configured this way are singletons that start with service-specific values, then fall back to default values. Any such singleton is a challenge for a multi-service server.
 
 ## Candidate Revisions
 
