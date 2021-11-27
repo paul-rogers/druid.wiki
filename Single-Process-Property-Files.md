@@ -131,7 +131,19 @@ Here, the `@Config` annotation says to first look at `druid.computation.buffer.s
 
 Config Magic does not inject values like Guice. Instead, it generates a new class (or object) that provides the values. The [example](https://github.com/brianm/config-magic) shows an interface as the item that defines the properties, then the config factory creates a concrete class. The documentation is a decade old. Seems that the version Druid uses also allow the input to be a class that provides concrete implementations for the values which are used if no property value can be found. That is, Config Magic won't generate a method for a property value that is undefined, and for which a base class implementation exists.
 
+The Druid flow is:
+
+* The startup module `PropertiesModule` load properties as described above.
+* The startup `ConfigModule` creates the Config Magic `ConfigurationObjectFactory` from the above properties.
+* `DruidSecondaryModule` copies the factory from the startup injector into the service injector.
+* Service modules call `ConfigProvider` to bind a config object to some Guice key.
+* Users of the config obtain properties from Guice injection of the above config object.
+
 One result is that objects configured this way are singletons that start with service-specific values, then fall back to default values. Any such singleton is a challenge for a multi-service server.
+
+### Possible Revisions
+
+The `ConfigModule` can be split. The `ConfigurationObjectFactory` can be created in the proposed root injector and not then recreated in the `DruidSecondaryModule`.
 
 ## Candidate Revisions
 
