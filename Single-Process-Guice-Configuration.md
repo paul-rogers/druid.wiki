@@ -295,6 +295,8 @@ The `getModules()` defines modules unique to each service. For example, for the 
 
 There is quite a bit going on: only a few samples are shown that show the issues we must consider.
 
+### Bindings
+
 First, we are advised to ["think of Guice as being a map"](https://github.com/google/guice/wiki/MentalModel). We see some examples of this basic concept where we bind constants to keys:
 
 ```java
@@ -329,6 +331,16 @@ As a result, in the Historical, we bind `QuerySegmentWalker` to `ServerManager`.
 ```
 
 Note that there is no explicit knowledge that we're binding to the interface: Guice evidently figures it out on the fly. This seems to use [Guice linked bindings](https://github.com/google/guice/wiki/LinkedBindings). Again, this is not an issue if each service has its own injector (Guice map).
+
+### List of Modules
+
+The returned `ModuleList` holds the modules for the service. One of those modules is for the service itself and is defined inline via a lambda:
+
+```java
+        binder -> {
+          binder.bindConstant().annotatedWith(Names.named("serviceName")).to("druid/historical");
+          ...
+```
 
 ## Druid Guice Extensions
 
