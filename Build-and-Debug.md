@@ -192,6 +192,20 @@ As you change the code, you'll want to test those changes.
 
 The easiest case is when you change a single server, say a historical. Just make the change and relaunch the server from your IDE as above. This works as long as the API does not change, or if you don't change code that runs on two servers. (Some query code runs in both the broker and data nodes.)
 
+### Additional Debugging Config
+
+Druid is pretty aggressive about the number of threads it wants to create. Unfortunately, during debugging, the large thread could obscures what we are about, and takes time for a resource we won't likely use. We can reduce the thread count by adding the following to `_common/common.runtime.properties`:
+
+```text
+# For debugging
+
+druid.broker.http.numMaxThreads=3
+druid.global.http.numMaxThreads=3
+druid.server.http.minThreads=2
+```
+
+The last line depends on work in progress not yet submitted to the master branch.
+
 ### Multiple Servers in IDE
 
 If you change code that has to be deployed in both the historical and broker, then an easy solution is to repeat what was done above, but also comment out the broker. Relaunch the cluster. Duplicate the debug config for the historical. Change the launch name to "Broker". Change the arguments:
