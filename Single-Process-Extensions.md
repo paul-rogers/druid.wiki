@@ -12,6 +12,11 @@ TODO: Update the documentation linked above:
 
 The [`ExtensionsConfig](https://github.com/apache/druid/blob/master/processing/src/main/java/org/apache/druid/guice/ExtensionsConfig.java) class has dependencies on config file properties. In the normal context, the properties can be set either the common file (for extensions visible to all services) or in the service-specific file. If in the service=specific, then an extension will only be available for that single service.
 
+Extensions work by adding a `Module` to the list of those defined for a service. Extensions add their modules to all services; they cannot (as of this writing), say that an extension is for one service but not another. Although the Guice mechanism allows an extension to replace a previously-defined key, in practice extensions should *never* do so. Instead, extensions use one of two mechanisms:
+
+* Bind to a "multi-binding" key which allows extensions to add resources to a list of implementations. (Example: adding new expression types.)
+* Bind to a "poly-bind" key which allow the user to select an implementation via a configuration key. (Example: selecting the DB to use to store metadata.)
+
 ## Standard Extensions
 
 An out-of-the-box (or just built) Druid loads a number of extensions, as reported in the log (reformatted for display here):
