@@ -58,3 +58,5 @@ Any module that depends on the Lifecycle adds bindings and thus must occur in th
 ## Overrides
 
 Inspection of the module lists shows that, in a "stock" Druid, running the Broker, there are no actual resource overrides among the standard and extension modules. Any duplicate keys are due to multi-bindings and poly-bindings.
+
+Discussion with developers suggests that extensions *should* only either 1) add to a multi- or poly-binding, or 2) and their own keys. Though the code allows an extension to replace a key defined by the standard code, doing so is not actually supported and behavior is undefined. (The team wants to allow such overrides, but does not want to test or support them, resulting in a rather hazy set of guidelines.)
