@@ -34,6 +34,13 @@ The analysis above suggests we must tackle several problems.
 * Child injector experiment. (See below)
 * Mechanism to manage per-service properties in per-service injector
 
+### Combined Injector
+
+For multiple reasons, it seems not practical to use a two-level injector system. Eventually, if might be good to get there, but doing so is likely to be invasive. The alternative is to throw everything into a single injector. Some challenges to resolve:
+
+* Binding conflicts: keys bound one way in one service, another way in another. First have to identify such conflicts. Then, resolve them, perhaps with [binding annotatins](https://github.com/google/guice/wiki/BindingAnnotations).
+* Jetty web apps. There can't be one pool of web apps, resources must be grouped by app, which is bound to a port.
+
 ### Child injector experiment - Not practical
 
 Goal is to have two-levels of properties, three levels of injectors, and to use injector inheritance.
