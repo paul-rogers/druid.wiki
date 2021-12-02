@@ -7,6 +7,9 @@ Druid uses [Google Guice](https://github.com/google/guice) to manage dependencie
 * Configuration is done via an `Injector`. The "universe" of bindings available to an application is defined by that `Injector`. Fortunately, it appears Guice allows the creation of multiple, independent `Injector`s.
 * A `Module` is a collection of [bindings](https://github.com/google/guice/wiki/Bindings).
 
+The [Grapher](https://github.com/google/guice/wiki/Grapher) extension visualizes the dependency graph.
+
+The [module inspection](https://github.com/google/guice/wiki/InspectingModules) API allows inspecting the contents of modules.
 
 ## Druid Injection "Phases"
 
