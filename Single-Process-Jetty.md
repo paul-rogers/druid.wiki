@@ -81,12 +81,45 @@ The Jetty server is defined as a collection of handlers and filters. Handlers co
 Typical tasks include:
 
 * Define the `ServletContextHandler`.
-* 
+
+## `JettyServerInitializer`
+
+The `JettyServerInitializer` class builds the actual web apps. There is much redundancy in the implementations. The code assumes it is building the entire app, including common tasks and items specific to a service.
 
 Comparing the flow of each of the non-trivial classes:
 
 |   | Coord | MM | Overlord | Proxy | Query | Router |
 | - | ----- | -- | -------- | ----- | ----- | ------ |
+
+## Jetty, Jersey Guice and JAX-WS Integration
+
+Druid uses the Jetty is the web server. Within that, Druid uses the Jersey servlet container to work with JAX-WS resources (those configured with the JAX-WS annotations.) Druid uses Guice for dependency injection. How all these fit together is a bit of a mystery!
+
+The Jetty web server accepts a single root handler in `server.setHandler()`. That handler (defined in all the classes) is `ServletContextHandler`. [Explanation](https://stackoverflow.com/questions/30733910/whats-the-difference-between-a-servlethandler-and-a-servletcontexthandler-in-je):
+
+> a `ServletContextHandler` will create and manage the common `ServletContext` for all of the Servlets, Filters, Sessions, Security, etc within that `ServletContextHandler`. This includes proper initialization, load order, and destruction of the components affected by a `ServletContext` as well.
+
+*Filters* pre-process or post-process a request as it works its way along a pipeline of filters and servlets. One of these is the [`GuiceFilter`](https://github.com/google/guice/wiki/Servlets) which integrates Guice into the pipeline, which apparently uses Guice to create instances and inject dependencies. It seems that the `GuiceFilter` can be associated with specific paths, as in the `CoordinatorJettyServerInitializer`:
+
+```java
+    root.addFilter(GuiceFilter.class, "/status/*", null);
+    root.addFilter(GuiceFilter.class, "/druid-internal/*", null);
+```
+
+or with all paths as in `QueryJettyServerInitializer`:
+
+```java
+    root.addFilter(GuiceFilter.class, "/*", null);
+```
+
+where `root` is the `ServletContextHandler`. Apparently, the meaning is to use Guice injection for all resources under the given path. (It is not clear why the code does not just configure `/*` once, rather than the current ad-hoc approach...)
+
+## Jetty Stack
+
+The stack of filters and handlers in Jetty is something like the following:
+
+* `ServletContextHandler` (in `*JettyServerInitializer`)
+
 
 
 ## Open Questions
@@ -132,10 +165,42 @@ One possible approach:
 * Assume that a server can run multiple services.
 * `DruidNode` and JettyServerInitializer` are bindings take an additional service annotation. (Unfortunately, the name `DruidService` is already used, maybe `DruidApp`.)
 * `JettyServerModule` looks for all the annotated `DruidNode`s and uses those to create the required connection(s), each named with the service name. (For backward compatibility, look for the unannotated version also.)
-* `
 
+## Another Design Take
+
+Current limitations:
+
+* Single `DruidNode` initialized from config and from global constants defined in each service.
+* Single pool of Servlets defined in `Jettys` (details needed).
+* Two connections: plain-text and TLS, shared by all servlets (resources)
+
+Possible solution:
+
+* Create groups of "web apps" which correspond to services.
+* Scope DruidNode, servlets to a web app.
+* List of web apps, each build and configured separately
+
+Details:
+
+* Formalize the concept of a *service*: it is a set of web resources bound to a set of ports, described by a `DruidNode`.
+* Services are defined by their customary internal names, such as `druid/broker`.
+* The service constants are prefixed with the service name: `druid/broker/serviceName`, etc.
+* Another new annotation, `ServiceBinding(service)` tags a class with the service to which it applies.
+* Modify `Jerseys` to pull the annotation from the class, then bind to the correct group.
+  * Or, modify `JettyServerModule` to parse modules into groups, with default to go into all.
+* Define a multi-binder to hold the set of configured services. Each service adds its binding.
+
+Ordering:
+
+* Benign steps
+  * Define class `Services` to hold the service registry function and service names.
+  * Move the service-related stuff from `GuiceInjectors` to `Services`.
+  * Add service registration to each service.
 
 ## References
 
 * [Configure jetty to listen to multiple ports](https://stackoverflow.com/questions/6905098/how-to-configure-jetty-to-listen-to-multiple-ports)
 * [Bind handler to specific connector](https://stackoverflow.com/questions/40934641/bind-connector-to-handler)
+* [JAX-RS (javax.ws.rs)](https://docs.oracle.com/cd/E19798-01/821-1841/6nmq2cp1v/index.html)
+* [JAX-RS History](https://en.wikipedia.org/wiki/Jakarta_RESTful_Web_Services)
+* [JAX-RS With Embedded Jetty Service](https://stackoverflow.com/questions/38345748/jax-rs-with-embedded-jetty-service-home-url/38443197)
