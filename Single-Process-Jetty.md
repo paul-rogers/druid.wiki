@@ -116,9 +116,23 @@ where `root` is the `ServletContextHandler`. Apparently, the meaning is to use G
 
 ## Jetty Stack
 
-The stack of filters and handlers in Jetty is something like the following:
+The stack of filters and handlers within `ServletContextHandler` is something like the following:
 
-* `ServletContextHandler` (in `*JettyServerInitializer`)
+*  [`DefaultServlet`](https://archive.eclipse.org/jetty/9.4.2.v20170220/apidocs/org/eclipse/jetty/servlet/DefaultServlet.html) provided by Jetty. Allows static content access; disabled in some services (but not others?)
+* `LimitRequestsFilter` to limit requests (queries only). Seems to apply to all requests, not just query requests.
+* `SecuritySanityCheckFilter`
+* `UnsecuredResourceFilter` for open (unsecured) paths.
+* `AuthenticationWrappingFilter` for each configured authenticator.
+* `AllowOptionsResourceFilter` to handle the `OPTIONS` HTTP method?
+* `AllowHttpMethodsResourceFilter` to filter out all but the supported HTTP methods.
+* Any filters defined via extensions.
+* `PreResponseAuthorizationCheckFilter` to double-check that authentication was done when necessary.
+* Service-specific `GuiceFilter`s for specified paths.
+* Any handlers previously defined on the server prior to the `*JettyServerInitializer.initialize()` call.
+* Jetty `RequestLogHandler`.
+* Jetty `Handler`s provided by extensions.
+* Gzip encoder
+* `StatisticsHandler`
 
 
 
