@@ -116,8 +116,9 @@ where `root` is the `ServletContextHandler`. Apparently, the meaning is to use G
 
 ## Jetty Stack
 
-The stack of filters and handlers within `ServletContextHandler` is something like the following:
+The stack of filters and handlers configured in the Jetty server is defined in each `*JettyServerInitializer.initialize()` and is something like the following. The filters and handlers are set on the Jetty server itself with `addFilter()`, but the Jetty implementation seems to apply them to the servlet handler. Thus, the stack below, while defined on the server, actually resides in the servlet handler.
 
+* `ServletContextHandler`
 *  [`DefaultServlet`](https://archive.eclipse.org/jetty/9.4.2.v20170220/apidocs/org/eclipse/jetty/servlet/DefaultServlet.html) provided by Jetty. Allows static content access; disabled in some services (but not others?)
 * `LimitRequestsFilter` to limit requests (queries only). Seems to apply to all requests, not just query requests.
 * `SecuritySanityCheckFilter`
@@ -133,8 +134,6 @@ The stack of filters and handlers within `ServletContextHandler` is something li
 * Jetty `Handler`s provided by extensions.
 * Gzip encoder
 * `StatisticsHandler`
-
-
 
 ## Open Questions
 
@@ -211,6 +210,29 @@ Ordering:
   * Move the service-related stuff from `GuiceInjectors` to `Services`.
   * Add service registration to each service.
 
+## One More Time, With Feeling!
+
+The above is based on some mis-conceptions. This attempt tries to address them.
+
+Jetty allows for multiple servlet context handlers:
+
+```java
+    ServletContextHandler context1 = new ServletContextHandler();
+    ...
+    ServletContextHandler context2 = new ServletContextHandler();
+    ...
+    ContextHandlerCollection contexts = new ContextHandlerCollection(
+        context1, context2
+    );
+    server.setHandler(contexts);
+```
+
+Since every service creates a a servlet context handler in `*JettyServerInitializer.initialize()`, then a first-cut approach might be to create a collection of such handlers. However, as noted above, the code tends to call `addFilter` on the server itself, which then adds the filter to the servlet handler. It is not clear how that works if there is more than one.
+
+Over time, many of the filters are common, perhaps they can be placed above the servlet context handlers? Or, added to each, but not via copy/paste.
+
+Then attach each context to a different connection as [here](https://stackoverflow.com/a/30735002/17302937).
+
 ## References
 
 * [Configure jetty to listen to multiple ports](https://stackoverflow.com/questions/6905098/how-to-configure-jetty-to-listen-to-multiple-ports)
@@ -218,3 +240,43 @@ Ordering:
 * [JAX-RS (javax.ws.rs)](https://docs.oracle.com/cd/E19798-01/821-1841/6nmq2cp1v/index.html)
 * [JAX-RS History](https://en.wikipedia.org/wiki/Jakarta_RESTful_Web_Services)
 * [JAX-RS With Embedded Jetty Service](https://stackoverflow.com/questions/38345748/jax-rs-with-embedded-jetty-service-home-url/38443197)
+* [Jersey 1.x documentation](https://eclipse-ee4j.github.io/jersey.github.io/documentation/1.19.1/index.html) (Druid uses this version rather than the newer 2.x version.)
+* [REST with Embedded Jetty and Jersey in a Single Jar - Step by Step](https://nikgrozev.com/2014/10/16/rest-with-embedded-jetty-and-jersey-in-a-single-jar-step-by-step/)
+
+## Implementation Details
+
+To use a virtual host, give a connection a name and reference that name with the `@name` notation:
+
+```java
+    ServerConnector http1 = new ServerConnector(server);
+    http1.setHost("localhost");
+    http1.setPort(9998);
+    http1.setIdleTimeout(30000);
+    http1.setName("http1");
+
+    ServletContextHandler context1 = new ServletContextHandler();
+    context1.setVirtualHosts(new String[] { "@http1" } );
+```
+
+To configure a "bare" Jetty and Jersey, follow [this blog post](https://nikgrozev.com/2014/10/16/rest-with-embedded-jetty-and-jersey-in-a-single-jar-step-by-step/), but notice the missing line:
+
+```java
+    ServletContextHandler context2 = new ServletContextHandler();
+    context2.setVirtualHosts(new String[] { "@http2" } );
+
+    ServletHolder jerseyServlet = context2.addServlet(
+        ServletContainer.class, "/*");
+    jerseyServlet.setInitOrder(0);
+
+   // Tells the Jersey Servlet which REST service/class to load.
+   jerseyServlet.setInitParameter(
+       "javax.ws.rs.Application",
+       ClassNamesResourceConfig.class.getCanonicalName());
+   jerseyServlet.setInitParameter(
+      "com.sun.jersey.config.property.classnames",
+      TestResource.class.getCanonicalName());
+```
+
+The JAX-WS path appears to be a concatenation of the hat set for the servlet container, and any specified in the `@Path` annotations. Those annotations should apparently *not* contain a leading slash: `@Path("test")`, not `@Path("/test")`.
+
+In the above, the `TestResource` must be a top-level class, it does not work if it is a static nested class.
