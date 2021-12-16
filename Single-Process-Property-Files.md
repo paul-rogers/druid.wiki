@@ -145,6 +145,104 @@ One result is that objects configured this way are singletons that start with se
 
 The `ConfigModule` can be split. The `ConfigurationObjectFactory` can be created in the proposed root injector and not then recreated in the `DruidSecondaryModule`.
 
+## `DruidNode`
+
+The `DruidNode` class describes a single service. In the current Druid, there is only a single node per process, so the `DruidNode` represents the identity of the process as well. `DruidNode` is JSON-serializable, and is build from properties under the `druid` key in the `runtime.properties` file:
+
+```text
+druid.service=druid/broker
+druid.plaintextPort=8082
+```
+
+The plumbing is is that the service `runtime.properties` resides on the class path, is loaded into `Properties` set in Guice, from which the `DruidNode` is created via Guice and the `JsonConfigurator`.
+
+An annotation, `@Self`, indicates the `DruidNode` for the process itself. The `ServerModule` provides the binding:
+
+```java
+    JsonConfigProvider.bind(binder, "druid", DruidNode.class, Self.class);
+```
+
+Each service provides a service name and default ports. For example, in `CliBroker`:
+
+```java
+          binder.bindConstant().annotatedWith(Names.named("serviceName")).to(
+              TieredBrokerConfig.DEFAULT_BROKER_SERVICE_NAME
+          );
+          binder.bindConstant().annotatedWith(Names.named("servicePort")).to(8082);
+          binder.bindConstant().annotatedWith(Names.named("tlsServicePort")).to(8282);
+          binder.bindConstant().annotatedWith(PruneLoadSpec.class).to(true);
+```
+
+These values become the defaults for the ``DruidNode`:
+
+```java
+@JsonCreator
+  public DruidNode(
+      @JacksonInject @Named("serviceName") @JsonProperty("service") String serviceName,
+      ...
+      @JacksonInject @Named("servicePort") @JsonProperty("port") Integer port,
+      @JacksonInject @Named("tlsServicePort") @JsonProperty("tlsPort") Integer tlsPort,
+```
+
+The `ObjectMapper` used to deserialize the `DruidNode` has a set of injectable values obtained from Guice, as specified in `DruidSecondaryModule`:
+
+```java
+  @VisibleForTesting
+  public static void setupJackson(Injector injector, final ObjectMapper mapper)
+  {
+    mapper.setInjectableValues(new GuiceInjectableValues(injector));
+    setupAnnotationIntrospector(mapper, new GuiceAnnotationIntrospector());
+  }
+```
+
+The above three properties are used only in one place: to create the Druid node. The `"serviceName"` key is used by `BasicSecurityDruidModule` to learn the kind of the current node:
+
+```java
+private static boolean isCoordinator(Injector injector)
+  {
+    final String serviceName;
+    try {
+      serviceName = injector.getInstance(Key.get(String.class, Names.named("serviceName")));
+    }
+    catch (Exception e) {
+      return false;
+    }
+
+    return "druid/coordinator".equals(serviceName);
+  }
+```
+
+The `@Self` annotation is used in Guice injection to get the node of the current machine. It is used:
+
+* In a number of places to identify the "parent node" for some child task. (See `HadoopDruidIndexerConfig`, `ForkingTaskRunner`, `TaskMaster`, `CliIndexer`, etc.)
+* In tests such as `DatasourcePathSpecTest`
+* In authentication, such as `KerberosAuthenticator`
+* In leader selection, such as `DruidLeaderSelectorProvider`, `K8sDruidLeaderSelector`, `CuratorDruidLeaderSelector`
+* To identify the current service, as in `MovingAverageQueryModule`
+* For metadata: `StorageNodeModule`
+* For misc. tasks in `QueryResource`, `DruidAvaticaProtobufHandler`
+* To know the current node in `EmitterModule, `DruidCoordinator`, `SelfDiscoveryResource`.
+* To set up the web server ports in `JettyServerModule`
+
+### Revisions
+
+In single-process, multiple "druid nodes" exist in a single process: we break the 1:1 assumption between processes and nodes. Thus, there is not "the" `DruidNode`, but a set of them. It is better to think of the `DruidNode` as being associated with a web app, and there one or more web apps per process.
+
+Because of this, it may make sense to more closely bind `DruidNode` creation to the service, and have a service-specific injector implementation for Jackson. In this model:
+
+* The properties manager captures "generic" properties into service-specific buckets, perhaps rewriting the names.
+* The service defines a provider for its own `DruidNode`, keyed by the service annotation.
+* The service provides a Jackson injector which maps the generic names to the service-specific property names.
+* The startup injector (used to configure modules, including the service modules) provides some kind of service configure helper that handles different "modes" (classic, single-process.)
+* When operating in "classic" mode, the `DruidNode` is bound to `Self` as normal.
+
+The `@Self` annotation tells us where the `DruidNode` is used (see above). Each usage will likely require individual attention. In general:
+
+* Announce the set of services running in a node.
+* Security is associated with a process identity separate from the node. (Security does not need ports.)
+* Child nodes must be provided with *which* service is the parent, not just "the current one."
+* Test change depend entirely on the purpose of the test.
+
 ## Candidate Revisions
 
 The configuration files are likely to be the most intrusive change. It appears that, today, a user can configure any Druid property in either the common configuration file or in the service-specific file. Once we run multiple services, this can no longer be true since the service-specific configuration must be visible only to the specific service, and not to the common startup logic.
