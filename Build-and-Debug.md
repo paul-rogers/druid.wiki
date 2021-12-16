@@ -75,6 +75,25 @@ Note: if using Juypter, it turns out that Juypter's default port (8888) is the s
 jupyter notebook --port 9000
 ```
 
+If using Java 11, add the following line:
+`$DRUID_HOME/conf/supervise/single-server/micro-quickstart.conf`:
+
+```text
+--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED
+```
+
+To the following file:
+
+* `$DRUID_HOME/conf/druid/single-server/micro-quickstart/router/jvm.config`
+
+The line may be needed for the other services as well. Druid will fail with a clear log message if you need to add it elsewhere.
+
+And set the following:
+
+```bash
+export IMPLY_SKIP_JAVA_CHECK=1
+```
+
 Launch locally:
 
 ```bash
