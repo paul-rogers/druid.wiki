@@ -4,6 +4,7 @@ Druid notes
 * [[Query Structure]]
 * [[Query Lifecycle]]
 * [[Sequences and Yielders]]
+* [[Custom Service]]
 
 Projects
 
