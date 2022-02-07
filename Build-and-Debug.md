@@ -91,7 +91,7 @@ The line may be needed for the other services as well. Druid will fail with a cl
 And set the following:
 
 ```bash
-export IMPLY_SKIP_JAVA_CHECK=1
+export DRUID_SKIP_JAVA_CHECK=1
 ```
 
 Launch locally:
