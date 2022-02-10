@@ -2,6 +2,10 @@
 
 * [Druid contribution guidelines](https://github.com/apache/druid/blob/master/CONTRIBUTING.md)
 
+## Python
+
+Druid requires Python (2?) plus `pyyaml`. Using Python 3 requires edits to two Python scripts.
+
 ## Java
 
 Druid officially uses Java 8. However, developers have found that everything except a few extensions work well with Java 11. If you launch Druid with a version other than 8 you'll be asked to set an environment variable:
