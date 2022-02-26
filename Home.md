@@ -5,6 +5,7 @@ Druid notes
 * [[Query Lifecycle]]
 * [[Sequences and Yielders]]
 * [[Custom Service]]
+* [[Integration Tests]]
 
 Projects
 
