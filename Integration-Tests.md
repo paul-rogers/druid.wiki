@@ -108,12 +108,12 @@ The `integration-tests\pom.xml` file:
 
 * Creates a shared directory (as in, shared into the container) at `~/shared` (note, this is outside of the build hierarchy!)
 * Creates a file called `docker_ip` within the `integration-tests/docker` *source* directory (*not* in the *target* directory!)
+* Creates keys (in the `integration-tests/docker/tls` *source* directory (should use *target*).
 * Runs `gen-script/copy-resources.sh` (copied above).
 * Runs `script/docker_build_containers.sh`
 * Runs `stop_cluster.sh` to stop the cluster.
 * Runs `script/docker_run_cluster.sh` to start the cluster
 * Runs `script/copy_hadoop_resources.sh` to do what the name suggests.
-
 
 Issues:
 
@@ -134,7 +134,7 @@ The tests make use of [Docker Compose](https://github.com/compose-spec/compose-s
 Actual configuration is done in a large number of `docker/docker-compose*.yml` files. These files define some number of Druid services, sometimes running the same service twice on different ports. These files are similar to those described in the [documentation](https://druid.apache.org/docs/latest/tutorials/docker.html). The basic idea is that there are environment variables that map to config
 file entries, with a process to generate the files from the environment variables.
 
-There is one Druid or external service per container. Services include:
+There is one Druid or external [service](https://github.com/compose-spec/compose-spec/blob/master/spec.md#the-compose-application-model) (in the Docker sense) per container. Services include:
 
 * Zookeeper plus Kafka
 * Metadata storage (MySQL)
@@ -143,6 +143,16 @@ There is one Druid or external service per container. Services include:
 * Broker
 * Router
 * Custom node role
+* Etc.
+
+Comments:
+
+* Druid uses an ad-hoc way to define the various services. Compose provides a ["profile"](https://github.com/compose-spec/compose-spec/blob/master/spec.md#profiles) which is a simpler approach.
+* Druid uses an ad-hoc assortment of environment variables to configure services, but Compose provides a ["config"](https://github.com/compose-spec/compose-spec/blob/master/spec.md#configs-top-level-element) option which is more general, and an ["env file"](https://github.com/compose-spec/compose-spec/blob/master/spec.md#env_file) feature which may be a simpler way to set environment variables.
+
+Suggestions:
+
+* Use the test group name as a profile. Use profiles to enable service. Reduce the resulting number of YAML files and thus the large amount of duplication in the current design.
 
 
 ## Explicit Dependency Population
@@ -187,23 +197,6 @@ This seems to say:
 * Run to the `verify` phase, which includes the `integration-test` phase which runs the tests.
 * Include the `verify` phase which checks the results of the integration tests.
 
-## Proposed Plan of Attack
-
-Work from the bottom up.
-
-* Work out the Docker file used to create the Docker images.
-* What does that Docker file need? Where does it get the Druid artifacts? What other artifacts does it need?
-* What is the runtime setup? What is expected to occur in the shared directory?
-* How many container images does the build create? How do they differ?
-* How do the integration tests launch the desired Docker containers?
-* How do the integration tests interact with the Docker containers?
-
-From this, we can work out an alternative design:
-
-* Modify the `pom.xml` files and projects to produce the needed artifacts in the correct way.
-* Produce Docker images as Maven artifacts (though, unfortunately, they can't live in the Maven build tree.)
-* Work our the proper way to launch the images and run the integration tests.
-
 ## Docker File
 
 See `integration-tests/docker/Dockerfile`.
@@ -234,3 +227,20 @@ See `integration-tests/docker/Dockerfile`.
 * The base image could contain all the required dependencies.
 * Single setup script rather than the current hodge-podge
 * Move all entry point functionality into a script
+## Proposed Plan of Attack
+
+Work from the bottom up.
+
+* Work out the Docker file used to create the Docker images.
+* What does that Docker file need? Where does it get the Druid artifacts? What other artifacts does it need?
+* What is the runtime setup? What is expected to occur in the shared directory?
+* How many container images does the build create? How do they differ?
+* How do the integration tests launch the desired Docker containers?
+* How do the integration tests interact with the Docker containers?
+
+From this, we can work out an alternative design:
+
+* Modify the `pom.xml` files and projects to produce the needed artifacts in the correct way.
+* Produce Docker images as Maven artifacts (though, unfortunately, they can't live in the Maven build tree.)
+* Work our the proper way to launch the images and run the integration tests.
+
