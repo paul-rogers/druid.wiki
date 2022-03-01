@@ -199,7 +199,43 @@ This seems to say:
 
 ## Docker File
 
-See `integration-tests/docker/Dockerfile`.
+See `integration-tests/docker/Dockerfile` and `scripts/docker_build_containers.sh`. The local working directory is `$SHARED_DIR/docker`.
+
+Typical [command line](https://docs.docker.com/engine/reference/commandline/build/):
+
+```bash
+  docker build -t druid/cluster --build-arg ZK_VERSION --build-arg KAFKA_VERSION --build-arg CONFLUENT_VERSION --build-arg MYSQL_VERSION --build-arg MARIA_VERSION --build-arg MYSQL_DRIVER_CLASSNAME $SHARED_DIR/docker
+```
+
+This is:
+
+* `-t druid/cluster` - Set a tag on the container.
+* `-build-arg ZK_VERSION` - Set a [build argument](https://docs.docker.com/engine/reference/commandline/build/#set-build-time-variables---build-arg) of the form `KEY=value`
+* `$SHARED_DIR/docker` - Specify the [build context](https://docs.docker.com/engine/reference/commandline/build/#extended-description) (the working directory for the build.)
+
+Note the incorrect form for the `-build-arg`, the correct form is `ZK_VERSION=$ZK_VERSION`.
+
+Thus, the context is `~/shared/docker` which contains:
+
+```text
+Dockerfile					docker-compose.yml
+base-setup.sh					docker_ip
+client_tls					druid.sh
+docker-compose.base.yml				environment-configs
+docker-compose.cli-indexer.yml			ldap-configs
+docker-compose.druid-hadoop.yml			run-mysql.sh
+docker-compose.high-availability.yml		schema-registry
+docker-compose.ldap-security.yml		service-supervisords
+docker-compose.query-error-test.yml		supervisord.conf
+docker-compose.query-retry-test.yml		test-data
+docker-compose.schema-registry-indexer.yml	tls
+docker-compose.schema-registry.yml		wiki-simple-lookup.json
+docker-compose.security.yml
+```
+
+The prior scripts set up this directory.
+
+The `Dockerfile` itself:
 
 * Base image is the target JDK version: `FROM openjdk:$JDK_VERSION as druidbase`
 * Generates a single Docker image called `druidbase`
@@ -227,6 +263,17 @@ See `integration-tests/docker/Dockerfile`.
 * The base image could contain all the required dependencies.
 * Single setup script rather than the current hodge-podge
 * Move all entry point functionality into a script
+
+## Public Docker File (for Tutorial)
+
+* Resides in `distribution/docker`
+* Does its own build inside a docker image (!)
+* Uses a different set of bases than used for testing.
+
+### Revisions
+
+* Use the build created in distribution.
+
 ## Proposed Plan of Attack
 
 Work from the bottom up.
@@ -237,6 +284,7 @@ Work from the bottom up.
 * How many container images does the build create? How do they differ?
 * How do the integration tests launch the desired Docker containers?
 * How do the integration tests interact with the Docker containers?
+* How do we build the public Docker file and its scripts used by the tutorial?
 
 From this, we can work out an alternative design:
 
@@ -244,3 +292,73 @@ From this, we can work out an alternative design:
 * Produce Docker images as Maven artifacts (though, unfortunately, they can't live in the Maven build tree.)
 * Work our the proper way to launch the images and run the integration tests.
 
+The alternative design:
+
+* Build the context manually. Keep notes, or create an ad-hoc script.
+* Test the original Docker file.
+* Validate the container manually.
+* Create a script to validate the container.
+* Launch the container to at least ensure the service starts.
+* Modify the Dockerfile and the associated scripts.
+* Re-validate the container build.
+* Create a new `druid-docker` project.
+* Create the Docker context in that project's target directory in the `test-compile` phase.
+* Create the Docker container in the `package` phase.
+* Run tests from the `integration-test` module.
+
+Or:
+
+* Create a new branch, cherry-pick changes from extn branch (Done)
+* Create a `docker` directory for docker-related items. (Done)
+* Create a `base-docker` project (Done)
+* Create a trivial container following [this outline](https://dzone.com/articles/build-docker-image-from-maven) (Done)
+* Add additional content step-by-step (Done)
+  * ZK
+  * Python
+  * MySQL
+  * Scripts
+  * Keys
+  * Other odd bits
+  * Entry point
+* Create the shared folder contents
+  * Put in `base-docker/target/shared`
+  * Copy files in the `compile` phase
+* Create a the `test-docker` project. (Done)
+  * Expand Druid tarball into directories
+* Modify integration tests
+  * Copy base shared folder to a temp location
+  * Launch containers
+  * Run tests
+
+Migration path:
+
+* Create the above in parallel with the existing material
+* Migrate integration tests
+* Create the test which is the goal of this whole mess.
+  * Port the test code
+* Later migrate the docker build
+* What to do with the K8s integration test stuff?
+
+References:
+
+* [Build Docker Image From Maven](https://dzone.com/articles/build-docker-image-from-maven)
+
+## Design Details
+
+### `test-docker`
+
+Placed in the build sequence after `distribution`, before `integration-tests`.
+
+## Operational Notes
+
+List images:
+
+```bash
+docker images
+```
+
+Launch a disposable container with a shell:
+
+```bash
+docker run --rm -it --entrypoint sh org.apache.druid/test-docker:0.23.0-SNAPSHOT
+```
