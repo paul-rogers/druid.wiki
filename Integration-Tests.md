@@ -274,6 +274,86 @@ The `Dockerfile` itself:
 
 * Use the build created in distribution.
 
+## Docker Compose Structure
+
+The Docker compose files configure the cluster. There is one file for test group. In fact, the test group
+is defined by the Compose file it uses. For example: `docker-compile.high-availability.yml` is the file
+for the `high-availability` test group.
+
+Each of these files depends on a base file: `docker-compose.base.yml` which configures the
+common services and sets up defaults for the Druid services.
+
+## Service Launch
+
+The test containers do not use the out-of-the-box Druid configs or launch scripts: it is all bespoke. The process is:
+
+* A `druid.sh` file exists in the public Docker to allow configs to be set via environment variables.
+* That file was cloned, and extended, in integration tests to add functionality.
+* The Dockerfile wraps that script to create TLS keys and to register sample data.
+* A set of serviced scripts do the work of the launch.
+
+For launch:
+
+* Generate TLS keys for the server instance.
+* Use the env vars (set in the docker compose files) to edit a bespoke set of config files in `/tmp/conf`.
+* Launch MySQL and install some S3 keys, etc. for sample data, then shut it down. (Not that this is done for every service,
+  so it is done multiple times per cluster.)
+* Set up some config variables used by Druid to point to the configuration files.
+* Launch supervisiord with the service launch script.
+* In `druid.conf`, assemble the command line from 7 different environment variables.
+
+Expanded:
+
+* Each test group is run separately as a distinct Maven job and requires a full build of Druid (actually two builds, as above.)
+  Each provides a set of options as described in `README.md`: "`-Doverride.config.path=<PATH_TO_FILE>` with your Cloud credentials".
+* The `integration-tests/pom.xml` launches the `build_run_cluster.sh` script to build and run the cluster. Much of this
+  is explained above. For the config file: `<DRUID_INTEGRATION_TEST_OVERRIDE_CONFIG_PATH>${override.config.path}</DRUID_INTEGRATION_TEST_OVERRIDE_CONFIG_PATH>`
+* The above builds the containers and the shared directories, as explained above.
+* The above calls `integration-tests/script/docker_run_cluster.sh` to start the cluster.
+* 'docker_run_cluster.sh' sources `script/docker_compose_args.sh` to map from test group name to Docker compose file and other args.
+* Checks for the existence of `DRUID_INTEGRATION_TEST_OVERRIDE_CONFIG_PATH` for certain tests.
+
+Missing:
+
+* How are supervisord.confs placed in the container?
+* The `pom.xml` file is "one pass": it starts the cluster and runs tests. How do we get specific test group launches?
+
+## Druid Configuration
+
+Druid configuration is difficult to work with in normal times, and Docker makes
+the problem worse. Basically, Druid config consists of a set of static files.
+The distribution includes a variety of configurations. Tests want to override
+various properties. But, Druid has no form of configuration inheritance, forcing
+the code into a variety of ad-hoc solutions.
+
+Config layers, in order of priority.
+
+* `DRUID_INTEGRATION_TEST_OVERRIDE_CONFIG_PATH`
+* Base compose environment variables
+* Group-specific compose environment variables.
+* Hard-coded defaults.
+
+### Existing Solution
+
+The 
+Docker compose files define a set of services e.g. `docker-compise.cli-indexer.yaml`.
+For each service, the compose files reference one or more "environment configs." Example:
+
+```yaml
+  druid-overlord:
+    extends:
+      file: docker-compose.base.yml
+      service: druid-overlord
+    environment:
+      - DRUID_INTEGRATION_TEST_GROUP=${DRUID_INTEGRATION_TEST_GROUP}
+    depends_on:
+      - druid-metadata-storage
+      - druid-zookeeper-kafka
+
+```
+
+* These configs define specially-encoded environment variables
+
 ## Proposed Plan of Attack
 
 Work from the bottom up.
