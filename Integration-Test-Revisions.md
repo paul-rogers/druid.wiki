@@ -1,9 +1,17 @@
+## Revisions
+
+* The base image could contain all the required dependencies.
+* Single setup script rather than the current hodge-podge
+* Move all entry point functionality into a script
+* Use the build created in distribution.
+* Use [standard Docker](https://docs.docker.com/config/containers/multi-service_container/) ways to manage processes.
+
 ## Proposed Plan of Attack
 
-Work from the bottom up.
+Analysis:
 
 * Work out the Docker file used to create the Docker images.
-* What does that Docker file need? Where does it get the Druid artifacts? What other artifacts does it need?
+* What does that Docker file need? Where does it get the Druid artifacts? What other artifacts does it need? (Done)
 * What is the runtime setup? What is expected to occur in the shared directory?
 * How many container images does the build create? How do they differ?
 * How do the integration tests launch the desired Docker containers?
@@ -30,7 +38,7 @@ The alternative design:
 * Create the Docker container in the `package` phase.
 * Run tests from the `integration-test` module.
 
-Or:
+Revised design:
 
 * Create a new branch, cherry-pick changes from extn branch (Done)
 * Create a `docker` directory for docker-related items. (Done)
@@ -49,10 +57,31 @@ Or:
   * Copy files in the `compile` phase
 * Create a the `test-docker` project. (Done)
   * Expand Druid tarball into directories
-* Modify integration tests
-  * Copy base shared folder to a temp location
-  * Launch containers
-  * Run tests
+
+The Docker work was the easy part. The hard part are the test. They are too complex to tackle all at once. Instead:
+
+* Pick one group, say the `high-availability` group.
+* Create a new Maven project.
+* Migrate the tests for that group to the new project. Ensure the code builds.
+* Launch cluster by hand
+  * Simple one-service script
+  * Repeat for each service
+  * Launch script with env vars
+  * Test-specific cluster script works
+* Detangle the launch scripts. Create a new one (or ones).
+* Move the Docker Compose scripts.
+* Copy base shared folder to a temp location
+* Launch containers
+* Run tests
+
+Stages:
+
+* Basic functionality
+  * Keep the shared directory in home
+  * Keep docker compose files as-is
+* Build the shared directory in target somewhere
+* Push group-specific stuff into the container script, out of docker-compose
+* Different solution for configs
 
 Migration path:
 
@@ -73,6 +102,29 @@ References:
 
 Placed in the build sequence after `distribution`, before `integration-tests`.
 
+### `docker-tests`
+
+Root project for ITs. Migrated from `integration-tests`. Holds common files.
+
+### Integration Test Projects
+
+* Sources for a group
+* Resources used by the tests
+* Docker-compose file
+
+### Integration Test Usage
+
+Project contains a `start-cluster.sh` script to bring up the Docker cluster manually, and a `stop-cluster.sh` to bring it down.
+
+To run tests manually:
+
+* Build the project up through distribution
+* Build base image (only when things change)
+* Build Druid image (when build changes)
+* `start-cluster.sh`
+* In the debugger, run a test
+* `stop-cluster.sh`
+
 ## Operational Notes
 
 List images:
@@ -86,3 +138,16 @@ Launch a disposable container with a shell:
 ```bash
 docker run --rm -it --entrypoint sh org.apache.druid/test-docker:0.23.0-SNAPSHOT
 ```
+
+## Notes & TODO
+
+* Why does `docker-compose.base.yml` mount src/test/resources as a volume?
+  * Create a temporary hack. Remove it: `docker-tests/src/test/resources`
+* Rename env files to end with `.env`
+* Rename `.yml` files to `.yaml`
+* Can there be just one supervisor conf file? With contents for target service?
+* Rename Docker compose files to just `docker-compose.yaml`.
+* Rename `base-docker` to `base-test-image`
+* Rename `test-docker` to `test-image`
+* Move `start-mysql.sh` to `/usr/local`
+* Put Druid libs in `/usr/local/druid-libs` to make merging easier
