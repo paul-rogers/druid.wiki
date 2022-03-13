@@ -33,7 +33,6 @@ The [profiles](https://maven.apache.org/guides/introduction/introduction-to-prof
 * `integration-tests`: (`druid-integration-test`) builds Docker images and runs tests.
 * `integration-test`: (`distribution`) builds the integration test output directory via `integration-test-assembly.xml`
 
-
 Notes:
 
 * Note the two spellings of the profile: `integration-test` (singular) and `integration-tests` (plural). The `integration-test` profile has the same name as a Maven phase, which is a bit confusing.
@@ -154,7 +153,6 @@ Suggestions:
 
 * Use the test group name as a profile. Use profiles to enable service. Reduce the resulting number of YAML files and thus the large amount of duplication in the current design.
 
-
 ## Explicit Dependency Population
 
 The `distribution/pom.xml` file, for the `integration-tests` profile, invokes a Druid command that appears to bypass Maven to populate
@@ -258,21 +256,11 @@ The `Dockerfile` itself:
 * Entry point "work dir" is `/var/lib/druid`
 * Has a complex entry point rather than just using a script.
 
-### Revisions
-
-* The base image could contain all the required dependencies.
-* Single setup script rather than the current hodge-podge
-* Move all entry point functionality into a script
-
 ## Public Docker File (for Tutorial)
 
 * Resides in `distribution/docker`
 * Does its own build inside a docker image (!)
 * Uses a different set of bases than used for testing.
-
-### Revisions
-
-* Use the build created in distribution.
 
 ## Docker Compose Structure
 
@@ -335,8 +323,7 @@ Config layers, in order of priority.
 
 ### Existing Solution
 
-The 
-Docker compose files define a set of services e.g. `docker-compise.cli-indexer.yaml`.
+The  Docker compose files define a set of services e.g. `docker-compose.cli-indexer.yaml`.
 For each service, the compose files reference one or more "environment configs." Example:
 
 ```yaml
@@ -353,3 +340,74 @@ For each service, the compose files reference one or more "environment configs."
 ```
 
 * These configs define specially-encoded environment variables
+
+## Service Launch Details
+
+The images use [`supervisor`](http://supervisord.org/index.html) to run processes. An important feature
+of Supervisor is that the set of program(s) to run is defined statically as a set of files. This is
+a challenge when creating a single image that can run multiple kinds of services. Druid works around
+this by only mounting the service configs needed for a given container. This works, but has much
+redundancy. See [this article](https://advancedweb.hu/supervisor-with-docker-lessons-learned/) for
+more background.
+
+### Non-Druid Services
+
+There are three service other than Druid:
+
+* ZooKeeper
+* Kafka
+* MySQL
+
+It seems that ZK and Kafka are run together in one container, MySQL in another.
+
+* Each resides in `/usr/local/<proj>`.
+* A Supervidsord script launches the service. Example for Kafka:
+
+```text
+[program:kafka]
+command=/usr/local/kafka/bin/kafka-server-start.sh /usr/local/kafka/config/server.properties
+priority=0
+stdout_logfile=/shared/logs/kafka.log
+```
+
+* `docker-compose.base.yml` defines the container:
+
+```text
+  druid-zookeeper-kafka:
+    image: org.apache.druid/test:${DRUID_VERSION}
+    container_name: druid-zookeeper-kafka
+    ...
+    volumes:
+      - ${HOME}/shared:/shared
+      - ./service-supervisords/zookeeper.conf:/usr/lib/druid/conf/zookeeper.conf
+      - ./service-supervisords/kafka.conf:/usr/lib/druid/conf/kafka.conf
+    env_file:
+      - ./environment-configs/common
+```
+
+* `docker-compose.<group>.yaml` defines the actual service as a reference:
+
+```text
+  druid-zookeeper-kafka:
+    extends:
+      file: ../../docker/docker-compose.base.yml
+      service: druid-zookeeper-kafka
+```
+
+* The `environment-configs/common` file defines Druid config: it is not clear why (or if) it is needed for non-Druid service.
+* The entry point (check) does (what) to launch `supervisord`.
+* The common config file, `/etc/supervisor/conf.d/supervisord.conf` includes any config files in `/usr/lib/druid/conf/*.conf`:
+
+```text
+[supervisord]
+nodaemon=true
+logfile = /shared/logs/supervisord.log
+
+[include]
+files = /usr/lib/druid/conf/*.conf
+```
+
+## MySQL
+
+Several scripts start MySQL, do stuff, and shut it down. The problem here is that the database is not shared: creating it in
+one image doesn't actually affect the DB created in the actual MySQL image.
