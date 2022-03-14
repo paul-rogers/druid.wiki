@@ -139,6 +139,62 @@ Launch a disposable container with a shell:
 docker run --rm -it --entrypoint sh org.apache.druid/test-docker:0.23.0-SNAPSHOT
 ```
 
+## Redesign Approach
+
+### Outline
+
+* Use official images for dependencies
+* Generate configs, docker-compose, shared
+* Split test groups into projects
+* Maven, or Java, generates files, launches cluster, shuts down
+* Druid configs (and build) mounted into container
+
+### Tasks
+
+* Review how tests actually run
+* Cluster verification tests
+  * ZK
+  * MySQL
+  * Kafka
+* Work out how to create the Druid containers
+  * Verify Druid
+* Port one test
+* Work out cluster config
+* Work out cluster start/stop
+
+## YAML Config
+
+Move all configuration to a YAML file. Rough structure:
+
+```yaml
+test:
+  name: <name>
+  include: <base file>
+  <key>: <value>
+  zk:
+    - host: <host>
+      port: <port>
+  metastore:
+    type: <type>
+    host: <host>
+    port: <port>
+    user: <user>
+    pwd: <pwd>
+  services:
+    <name>:
+      type: <service>
+      properties:
+        <key>: <value>
+      jvm:
+        - <arg>
+```
+
+The file is used to generate everything else.
+
+* Generates the Docker Compose file.
+* Generates the properties for the test.
+* Defines the configs to be created.
+
 ## Notes & TODO
 
 * Why does `docker-compose.base.yml` mount src/test/resources as a volume?
@@ -151,3 +207,4 @@ docker run --rm -it --entrypoint sh org.apache.druid/test-docker:0.23.0-SNAPSHOT
 * Rename `test-docker` to `test-image`
 * Move `start-mysql.sh` to `/usr/local`
 * Put Druid libs in `/usr/local/druid-libs` to make merging easier
+* Rename the `docker` directories to the app name, probably the group name.
