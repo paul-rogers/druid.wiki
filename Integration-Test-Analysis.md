@@ -361,7 +361,7 @@ There are three service other than Druid:
 It seems that ZK and Kafka are run together in one container, MySQL in another.
 
 * Each resides in `/usr/local/<proj>`.
-* A Supervidsord script launches the service. Example for Kafka:
+* A Supervisord script launches the service. Example for Kafka:
 
 ```text
 [program:kafka]
@@ -411,3 +411,105 @@ files = /usr/lib/druid/conf/*.conf
 
 Several scripts start MySQL, do stuff, and shut it down. The problem here is that the database is not shared: creating it in
 one image doesn't actually affect the DB created in the actual MySQL image.
+
+## Druid configuration
+
+* `docker-compose.*.yml` files list all Druid properties as env vars.
+* Compose inheritance merges test-specific settings with base settings.
+* `environment-configs/common` has common properties for all services, and JVM args
+* These files are composed in the compose files:
+
+```text
+    env_file:
+      - ./environment-configs/common
+      - ./environment-configs/overlord
+      - ${OVERRIDE_ENV}
+```
+
+* (What does OVERRIDE_DEV do? Where is it set?)
+* The configs set the location of the shared folders for logs.
+* The configs identify the names of the dependent services, such as MySQL or ZK.
+* The service specific env files, such as `coordinator`, identify the service:
+
+```bash
+DRUID_SERVICE=coordinator
+```
+
+* Docker compose, and Docker, then set these within the environment of the container.
+* The entrypoint uses bits of `druid.sh` to setup the configuration:
+
+```text
+ENTRYPOINT /tls/generate-server-certs-and-keystores.sh \
+            && . /druid.sh \
+            # Create druid service config files with all the config variables
+            && setupConfig \
+            # Some test groups require pre-existing data to be setup
+            && setupData \
+            # Export the service config file path to use in supervisord conf file
+            && export DRUID_SERVICE_CONF_DIR="$(. /druid.sh; getConfPath ${DRUID_SERVICE})" \
+            # Export the common config file path to use in supervisord conf file
+            && export DRUID_COMMON_CONF_DIR="$(. /druid.sh; getConfPath _common)" \
+            # Run Druid service using supervisord
+            && exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf
+```
+
+* `setupConfig` parses the environment variables to create the config files:
+
+```bash
+setupConfig()
+{
+  echo "$(date -Is) configuring service $DRUID_SERVICE"
+
+  # We put all the config in /tmp/conf to allow for a
+  # read-only root filesystem
+  mkdir -p /tmp/conf/druid
+
+  COMMON_CONF_DIR=$(getConfPath _common)
+  SERVICE_CONF_DIR=$(getConfPath ${DRUID_SERVICE})
+
+  mkdir -p $COMMON_CONF_DIR
+  mkdir -p $SERVICE_CONF_DIR
+  touch $COMMON_CONF_DIR/common.runtime.properties
+  touch $SERVICE_CONF_DIR/runtime.properties
+
+  setKey $DRUID_SERVICE druid.host $(resolveip -s $HOSTNAME)
+  setKey $DRUID_SERVICE druid.worker.ip $(resolveip -s $HOSTNAME)
+
+  # Write out all the environment variables starting with druid_ to druid service config file
+  # This will replace _ with . in the key
+  env | grep ^druid_ | while read evar;
+  do
+      # Can't use IFS='=' to parse since var might have = in it (e.g. password)
+      val=$(echo "$evar" | sed -e 's?[^=]*=??')
+      var=$(echo "$evar" | sed -e 's?^\([^=]*\)=.*?\1?g' -e 's?_?.?g')
+      setKey $DRUID_SERVICE "$var" "$val"
+  done
+}
+```
+
+* The Supervisor launch script combines the information to actually launch Druid:
+
+```text
+[program:druid-service]
+command=java %(ENV_SERVICE_DRUID_JAVA_OPTS)s %(ENV_COMMON_DRUID_JAVA_OPTS)s -cp %(ENV_DRUID_COMMON_CONF_DIR)s:%(ENV_DRUID_SERVICE_CONF_DIR)s:%(ENV_DRUID_DEP_LIB_DIR)s org.apache.druid.cli.Main server %(ENV_DRUID_SERVICE)s
+redirect_stderr=true
+priority=100
+autorestart=false
+stdout_logfile=%(ENV_DRUID_LOG_PATH)s
+```
+
+## Test Internals
+
+* Based on the long-obsolete [TestNG](https://testng.org/doc/) Documentation returns a 404.
+* `IntegrationTestingConfig` configuration of the cluster, etc.
+  * `ConfigFileConfigProvider` creates an instance from a pile of information from a JSON config file.
+* Injected into the test.
+* Startup is via the TestNG class `ITestRunnerFactory` and its subclass `DruidTestRunnerFactory`
+* `testng.xml` provides the list of tests which reside in `src/test` `org.apache.druid.tests` and below.
+* `TestNGGroup` lists the test groups.
+* `SuiteListener` does suite (group?) specific setup.
+  * `DruidTestModuleFactory` defines an injector.
+* `DruidTestModule` seems to be the only test-specific module.
+  * Uses a `Properties`-style config file, with keys under `druid.test.config`.
+  * Properties seem to be passed in from the `pom.xml` file.
+  * Creates a dummy self node for tests.
