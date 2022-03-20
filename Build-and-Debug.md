@@ -217,7 +217,7 @@ The easiest case is when you change a single server, say a historical. Just make
 
 ### Additional Debugging Config
 
-Druid is pretty aggressive about the number of threads it wants to create. Unfortunately, during debugging, the large thread could obscures what we are about, and takes time for a resource we won't likely use. We can reduce the thread count by adding the following to `_common/common.runtime.properties`:
+Druid is pretty aggressive about the number of threads it wants to create. Unfortunately, during debugging, the large thread count obscures what we care about, and takes time to create resources we won't likely use. We can reduce the thread count by adding the following to `_common/common.runtime.properties`:
 
 ```text
 # For debugging
