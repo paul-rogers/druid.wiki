@@ -195,6 +195,92 @@ The file is used to generate everything else.
 * Generates the properties for the test.
 * Defines the configs to be created.
 
+## Upstream Images
+
+Images exist for ZK and MySQL. For Kafka, there are three, only the last of which clearly maps to Kafka 3.1.0 (the one which Druid uses):
+
+* https://hub.docker.com/r/confluentinc/cp-kafka
+* https://hub.docker.com/r/wurstmeister/kafka/
+* https://hub.docker.com/r/bitnami/kafka/
+
+## Druid Launch
+
+In the new model, we dispense with supervisor, since it's not needed. For MM, we need a reap process. Perhaps the
+[Docker-provided `init`](https://docs.docker.com/config/containers/multi-service_container/)?
+
+Working backwards:
+
+* `druid-service.sh` does the work previously done by the entrypoint and by Supervisor.
+* `druid-service.sh` uses `druid.sh` same as the entrypoint used to do.
+* Docker Compose builds up the environment variables as today.
+
+### Router as Example
+
+* Create the launch script
+* Split the lib path
+  * Druid's libs (hardcode in scripts)
+* Determine mount points
+* Change image entry point to use the script
+* Figure out security thing. Remove for most tests?
+* Copy `common` and `router` files to new project.
+* Review for changed service names, etc.
+* Revise the docker compose entries
+* Add [`init`](https://docs.docker.com/compose/compose-file/compose-file-v2/#init) where needed
+* Test file to launch ZK, router
+* Examine container to ensure things are set up correctly
+* Use browser to hit Router to check visibility (or update the service tests)
+
+### Env Vars
+
+* DRUID_SERVICE
+  * Must be set to service name
+  * Also used for log file, issue if two services of same type
+* SERVICE_DRUID_JAVA_OPTS
+* COMMON_DRUID_JAVA_OPTS
+  * Set in `common`
+  * Includes `-Dlog4j.configurationFile=/shared/docker/lib/log4j2.xml`, but this file does not exist.
+* DRUID_DEP_LIB_DIR
+  * Should be all of druid lib?
+  * `DRUID_DEP_LIB_DIR=/shared/hadoop_xml:/shared/docker/lib/*:/usr/local/druid/lib/mysql-connector-java.jar`
+* DRUID_LOG_PATH
+  * Set in container
+
+Relative to the previous code:
+
+| Item | Previous | Revised |
+| ---- | -------- | ------- |
+| Druid build | Ad-hoc | Distribution |
+| MySQL Connector | Downloaded | Maven |
+| Kafka Protobuf | Downloaded | Maven |
+| Kafka, ZK, MySQL | In single image | Official images |
+| Druid launch | Supervisor | Direct |
+| DRUID_DEP_LIB_DIR | | `DRUID_CLASSPATH` |
+| | `/shared/hadoop_xml` | `/shared/hadoop-xml` |
+| | `/shared/docker/lib/*` | `$DRUID_HOME/LIB/*` |
+| | `/usr/local/druid/lib/mysql-connector-java.jar` | Already in `lib` |
+| DRUID_SERVICE | Name of service | Same |
+| " | Name of log | `$DRUID_SERVICE-$DRUID_INSTANCE` |
+| `COMMON_DRUID_JAVA_OPTS` | | |
+| | `-Duser.timezone=UTC -Dfile.encoding=UTF-8` | Same |
+| | `-Dlog4j.configurationFile=/shared/docker/lib/log4j2.xml` | `LOG4J_CONFIG` |
+| | `-XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError` | Same |
+| | `-XX:HeapDumpPath=/tmp` | `-XX:HeapDumpPath=/shared/logs` |
+| `DRUID_LOG_DIR` | ? | Implicit at `/shared/logs` |
+| `SERVICE_DRUID_JAVA_OPTS` | | Reduced |
+| | `-server` | -> `COMMON_DRUID_JAVA_OPTS` |
+| | `-Xmx64m -Xms64m` | Same |
+| | `-XX:+UseG1GC` | -> `COMMON_DRUID_JAVA_OPTS` |
+| | `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5009` | -> `DEBUG_OPTS` |
+
+## Docker Compose
+
+* Base directory: common files, not used to launch
+* Each test
+  * `docker-compose.yaml` for that one test
+* Use default services where possible
+* Use test-specific configs to set up special cases: multiple items, etc.
+* Name of directory is name of Docker app: `druid-cluster`. Easier to use one name rather than the test group.
+
 ## Notes & TODO
 
 * Why does `docker-compose.base.yml` mount src/test/resources as a volume?
@@ -205,6 +291,10 @@ The file is used to generate everything else.
 * Rename Docker compose files to just `docker-compose.yaml`.
 * Rename `base-docker` to `base-test-image`
 * Rename `test-docker` to `test-image`
-* Move `start-mysql.sh` to `/usr/local`
+* Move `start-mysql.sh` to `/usr/local` (Obsolete)
 * Put Druid libs in `/usr/local/druid-libs` to make merging easier
 * Rename the `docker` directories to the app name, probably the group name.
+* Remove the static IP addresses: rely on service host names
+* Remove the base image project
+* Split external dependencies from Druid in compose
+* Find a new name for the data setup steps from `launch.sh`
