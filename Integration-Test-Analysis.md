@@ -513,3 +513,26 @@ stdout_logfile=%(ENV_DRUID_LOG_PATH)s
   * Uses a `Properties`-style config file, with keys under `druid.test.config`.
   * Properties seem to be passed in from the `pom.xml` file.
   * Creates a dummy self node for tests.
+
+## Shared Directory Contents
+
+```text
+ls ~/shared
+docker			hadoop-dependencies	logs			tasklogs
+druid			hadoop_xml		storage			wikiticker-it
+
+~/shared/docker
+Dockerfile					docker-compose.yml
+base-setup.sh					docker_ip
+client_tls					druid.sh
+docker-compose.base.yml				environment-configs
+docker-compose.cli-indexer.yml			ldap-configs
+docker-compose.druid-hadoop.yml			run-mysql.sh
+docker-compose.high-availability.yml		schema-registry
+docker-compose.ldap-security.yml		service-supervisords
+docker-compose.query-error-test.yml		supervisord.conf
+docker-compose.query-retry-test.yml		test-data
+docker-compose.schema-registry-indexer.yml	tls
+docker-compose.schema-registry.yml		wiki-simple-lookup.json
+docker-compose.security.yml
+```
