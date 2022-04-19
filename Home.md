@@ -7,6 +7,7 @@ Druid notes
 * [[Custom Service]]
 * [[Integration Test Analysis]]
 * [[Integration Test Revisions]]
+* [[Metadata Storage]]
 
 Projects
 
