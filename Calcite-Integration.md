@@ -208,7 +208,6 @@ Called from `SqlLifecycle.prepare()`:
       this.prepareResult = planner.prepare();
       return prepareResult;
     }
-
 ```
 
 ### Plan
