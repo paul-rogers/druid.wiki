@@ -299,7 +299,7 @@ The `plannerFactory` is a global singleton: only the values passed to planner cr
 
 ### Parse
 
-The parse step is the same for all three paths:
+The Parse step produces a tree of `SqlNode`s. The parse step is the same for all three paths:
 
 ### Validate
 
@@ -324,6 +324,8 @@ The parse step is the same for all three paths:
 
 ### Validate
 
+Performs the Calcite SQL validation. which returns a new, validated node. Calcite has a self-contained validation method. Druid creates its own validator to capture parameter types. Prepare uses the Calcite version, however.
+
 Rewrite of dynamic parameters done inline. One path handles exceptions, the other does not.
 
 #### Validate
@@ -339,10 +341,12 @@ Rewrite of dynamic parameters done inline. One path handles exceptions, the othe
 
 #### Prepare
 
-For Prepare, we use the Calcite planner to validate, and validate the query without first rewriting parameters.
+Prepare actually validates twice: once with the Stock validator, a second time with the Druid validator.
 
 ```java
     final SqlNode validatedQueryNode = planner.validate(parsed.getQueryNode());
+    ...
+    final RelDataType parameterTypes = validator.getParameterRowType(validator.validate(validatedQueryNode));
 ```
 
 #### Plan
@@ -354,9 +358,11 @@ No handling of the `RuntimeException` in this path. Maybe can't fail because of 
     final SqlNode validatedQueryNode = planner.validate(parameterizedQueryNode);
 ```
 
-### Convert to Query
+### Convert to Relational Algebra
 
-Nothing for verify.
+Converts the SQL parse tree to a set of relational operator nodes (`RelNode`s).
+
+Nothing for verify, which works only with the `SqlNode`s.
 
 #### Prepare
 
@@ -426,6 +432,26 @@ Validate permissions:
       return planWithDruidConvention(rootQueryRel, parsed);
     ...
 ```
+
+### Planning
+
+`DruidRel` represents a Druid query. One of:
+
+* `DruidJoinQueryRel`
+* `DruidOuterJoinQueryRel`
+* `DruidQueryRel`
+* `DruidUnionDataSourceRel`
+* `DruidUnionRel`
+
+Interestingly, there is no insert Rel.
+
+It looks like we use the logical operators to represent the physical plan rather than components of the plan. That is, the conversion goes directly from the logical plan to the near-complete Druid query. The conversion is done in:
+
+```java
+  public abstract DruidQuery toDruidQuery(boolean finalizeAggregations);
+```
+
+The relational operators are created via the `DruidRules`.
 
 ## Calcite Tests
 
