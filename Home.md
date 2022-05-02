@@ -8,6 +8,7 @@ Druid notes
 * [[Integration Test Analysis]]
 * [[Integration Test Revisions]]
 * [[Metadata Storage]]
+* [[Calcite Notes]]
 * [[Calcite Integration]]
 
 Projects
