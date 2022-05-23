@@ -10,6 +10,7 @@ Druid notes
 * [[Metadata Storage]]
 * [[Calcite Notes]]
 * [[Calcite Integration]]
+* [[Clint's Filter Writeup]]
 
 Projects
 
