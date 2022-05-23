@@ -1,3 +1,5 @@
+Notes prepared by Clint.
+
 Druid query processing with filtering and indexes
 ----------------------------------------
 
