@@ -11,6 +11,7 @@ Druid notes
 * [[Calcite Notes]]
 * [[Calcite Integration]]
 * [[Clint's Filter Writeup]]
+* [[Query Execution in Tests]]
 
 Projects
 
