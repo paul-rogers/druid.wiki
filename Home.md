@@ -18,6 +18,7 @@ Projects
 * [[Query Profile]]
 * [[Single Process]]
 * [[ZooKeeper Replacement]]
+* [[Toward Operators]]
 
 Helpful Resources
 
