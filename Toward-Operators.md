@@ -80,3 +80,7 @@ Operators need a fragment context. The current code creates one each time, which
 * The code which creates the response context will attach a fragment context if the NG engine is enabled.
 * Checking for enablement is then a simple matter of asking the response context.
 * (Check if response contexts are created elsewhere. Figure out a solution if so.)
+
+## To Do
+
+* `ScanQueryRunnerFactory.mergeRunners()` converted to `ScanPlanner.runMerge()`: handle other cases. Seems to only handle "normal strategy" at the moment. How to test the others?
