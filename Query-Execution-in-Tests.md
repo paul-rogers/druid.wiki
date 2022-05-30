@@ -26,7 +26,22 @@
 * `UnionQueryRunner` notices that the test query has no union, so calls its input.
 * The input is a lambda defined in `ScanQueryQueryToolChest.preMergeQueryDecoration()` which just calls its input.
 * `SetAndVerifyContextQueryRunner` adjusts timeout and scatter/gather bytes in the context. No execution part. Just calls its input.
-* `RetryQueryRunner` handles segment retries and merges results from exchanges.
+* `RetryQueryRunner` handles segment retries and merges results from exchanges. This runner handles retries, its child does the initial "wave" of distribution.
+* `TestClusterQuerySegmentWalker.getQueryRunnerForIntervals()` lamda uses `DataSourceAnalysis` to work out the datasource, then works out the segments for the datasource given the query intervals. This then calls `getQueryRunnerForSegments()` which builds a new tree of runners that includes post-merge, merge, pre-merge and table runners. Uses a "conglomerate" to find the query runner factory for a query class, which is just a map from class to factory. For our test query, the factory is `ScanQueryRunnerFactory`. Part of this work uses `JoinableFactoryWrapper`, which does certain join-level query optimizations, though it does nothing for our test query. Then, we get a list of "windowed segments" (`WindowedSegment`) which is a pair of (segment, interval).
+* The interesting bit is then in `TestClusterQuerySegmentWalker.makeTableRunner()` which converts the list of segment windows into a set of `SpecificSegmentQueryRunner` instances. (This adds a `FinalizeResultsQueryRunner`, but one was already added by the caller.) Each has as input a `ReferenceCountingSegmentQueryRunner`. `QueryRunnerFactory` handles "the nitty-gritty details of a query". (Question: do we group segments by server? Seems not.)
+* The per-segment queries run in parallel in a `QueryProcessingPool`, though tests use `DirectExecutorService` which runs the items sequentially in a single thread. Thus, the `SpecificSegmentQueryRunner` runs in a thread managed by the processing pool. This is where the scatter parallelism comes in on the Broker side.
+* The result is wrapped in a query runner which ...
+* `getQueryRunnerForSegments.getQueryRunnerForSegments()` lambda rewrites queries to identify the specific segments. It also handles scheduling this part of the query for execution if a scheduler is present. The `QueryScheduler` holds the query until it can be run, then invokes the corresponding child runner and returns its sequence. Thus, the main thread may pause here awaiting execution. Execution itself is handled via a lazy sequence which is creates outside of the scheduler, but read by the downstream (and thus started) only after the wait.
+* At this point, control will bubble back up to the top and will continue downward again only when the caller reads from the sequence (at which time the downstream runners will have converted to operators, if they can.)
+* `FinalizeResultsQueryRunner` does nothing.
+* `ScanQueryQueryToolChest.mergeResults` lambda handles limit and offset (merging is just a union.)
+* `ScanQueryQueryToolChest.preMergeQueryDecoration()` lambda does nothing.
+* `FinalizeResultsQueryRunner` does nothing.
+* `ScanQueryQueryToolChest.mergeResults` lambda as above.
+* `ScanQueryRunnerFactory.mergeRunners` lambda does the actual merge (as a concatenation in this case.)
+* `SpecificSegmentQueryRunner` renames the thread and catches `SegmentMissingException` from upstream and writes it into the response context.
+* `ReferenceCountingSegmentQueryRunner` does what it sounds like.
+* `ScanQueryRunnerFactory.ScanQueryRunner` is the leaf runner which invokes the scan query engine.
 * `QueryLifecycle.execute()` returns a `QueryLifecycle.QueryResponse` object.
 * `runSimple()` calls `QueryResponse.getResults()` to obtain the results as a `Sequence`.
 
@@ -41,6 +56,12 @@ Notes:
 * There is no materialization of the stack of query runners: no "toString" no way to grab the runners to inspect in tests. Could we change this?
 * The "extra" query runners are not that costly as they simply pass along the sequence from the input, so they add no per-row overhead.
 * Converting `RetryQueryRunner` will be a bit of a project. Do tests exist?
+* Query laning strategy seems oddly placed: the query starts running and is queued at the point of scatter. Understand better. It is under the retry runner, meaning that each retry could get queued and delayed separately. Very odd.
+* At present, after the call to open on the top set of operators, the top of the stack has a `WrappingSequence`, `ConcatSequence`, `MappedSequence` and `WrappingSequence`. Can these be replaced with operators?
+* The test stack seems to have redundant elements, which produces redundant limit operators. Probably because the query runner stack is impossible to visualize.
+* `QueryPlanner.runSpecificSegment` does not handle the case of a missing segment (catching `SegmentMissingException` and placing the segment in the response context.) Should it? Or, did I handle this elsewhere? Are there two versions? One for Broker, one for Historical?
+* In the conversion to operators, the scatter/gather operation should not be handled within an operator: it should be part of query run planning done earlier. This means this bit of the flow won't be a simple conversion.
+* `ScanQueryQueryToolChest.resultArraySignature` discusses limitations of array-based results. Basically, Druid cannot handle "schema changes."
 
 ### Higher-Level Abstraction Version
 
@@ -73,7 +94,9 @@ Revisit the detailed analysis with the above structure in mind:
 * Since the segment-access strategy may depend on the native query type, a query-specific `QueryToolChest` is obtained from the `QueryToolChestWarehouse` to provide the type-specific information.
 * `ResultLevelCachingQueryRunner` uses flags to indicate if caching is needed. This can be converted to distinct operators. (In fact, that was done in the earlier "pipe" branch.)
 * `UnionQueryRunner` handles unions, even if a query has no unions. Could be optimized away.
-* `ScanQueryQueryToolChest.resultArraySignature` discusses limitations of array-based results. Basically, Druid cannot handle "schema changes."
+* A query will hit multiple segments, each on a separate node. It appears that a separate request is made to the data node for each of the segments (requests don't seem to be batched in a single request.) Any of these can report the segment missing, so a retry mechanism (`RetryQueryRunner`) handles retrying of segments which are reported missing on the first pass.
+* Merging is done on both the data node and historical side. Sometimes this is a concatenation, other times it is a keyed merge.
+* After merge, aggregates may need to be finalized.
 
 ## Details of a Scan Query in Test Mode
 
@@ -90,3 +113,14 @@ Starting with `QueryPlus.run()`, the stack of query runners, and the Query NG re
 | `UnionQueryRunner` | ? | Does nothing for simple queries, not converted. |
 | `SetAndVerifyContextQueryRunner` | -- | Plan-time only, no operator. |
 | `RetryQueryRunner` | ? | Not yet converted. |
+| `TestClusterQuerySegmentWalker.getQueryRunnerForIntervals` lambda | ? | Plans scatter operation |
+| `TestClusterQuerySegmentWalker.getQueryRunnerForSegments` lambda | ? | Does nothing in test; handles scheduling if enabled. |
+| `FinalizeResultsQueryRunner` | `TransformOperator` | Done |
+| `ScanQueryQueryToolChest.mergeResults()` lambda | `ScanResultLimitOperator`, `ScanResultOffsetOperator` | if needed |
+| `ScanQueryQueryToolChest.preMergeQueryDecoration()` | -- | Does nothing. |
+| `FinalizeResultsQueryRunner` | `TransformOperator` | Done |
+| `ScanQueryQueryToolChest.mergeResults()` lambda | as above | if needed |
+| `ScanQueryRunnerFactory.mergeRunners` | `ConcatOperator` | Concat for this query. |
+| `SpecificSegmentQueryRunner` | `ThreadLabelOperator` | Done |
+| `ReferenceCountingSegmentQueryRunner` | `SegmentLockOperator` | Done |
+| `ScanQueryRunner` | `ScanQueryOperator` | Done. Leaf operator. |
