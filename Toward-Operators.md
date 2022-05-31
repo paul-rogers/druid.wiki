@@ -41,12 +41,23 @@ Query runners are split into two parts. The planning portion goes into the plann
 
 ### Stages
 
-* Replace just query runners with operators. Keep other structure.
-* Replace top-level thing in Historical with planner. Keep existing API.
-* Historical endpoint to accept a fragment plan and execute.
-* Broker thing which does scatter/gather replaced with operator which calls new API.
+* Identify existing tests that exercise each query runner code path. If missing, add them.
+  * May require a native query test framework like the one for SQL queries.
+  * Refactor distribution support to make test path a bit less of a hack?
+* *Most* query runners create operators in place of sequences. (In progress). The exception are the distribution items.
+* Design for the distribution portion of a query. Local for now, part of plan later.
 * Replace rest of Broker query runners with operators.
-* Replace Broker "planner".
+* Portion of query runner stack replaced with a planner. (As in earlier prototype).
+* Create a physical plan. Above planner translates a native query to a physical plan. Physical plan generates operators.
+* Replace top-level thing in Historical with planner. Keep existing API.
+* Introduce revised Historical API which accepts a fragment physical plan, returns results.
+  * May require single-process for testing.
+* Broker thing which does scatter/gather replaced with operator which calls new API.
+* Replace Broker "planner" for single queries.
+* Understand sub-query, join, union support. Evolve to use planner and broker.
+* Broker produces complete query physical plan, divided into fragments. Run as today.
+* Revise fragment plan structure to allow intermediate stages.
+  * Requires that Brokers and/or Historicals become execution nodes.
 
 ## Steps
 
@@ -80,6 +91,8 @@ Operators need a fragment context. The current code creates one each time, which
 * The code which creates the response context will attach a fragment context if the NG engine is enabled.
 * Checking for enablement is then a simple matter of asking the response context.
 * (Check if response contexts are created elsewhere. Figure out a solution if so.)
+
+Longer term, provide a "root operator" which manages the fragment context and provides results. Add this as an interface instead of/in addition to, the Sequence-based one.
 
 ## To Do
 
