@@ -4,7 +4,7 @@ Druid's schemas, etc. are configured in the `DruidCalciteSchemaModule` class.
 
 ## Schema
 
-`DruidSchemaCatalog` is the root schema, created by the `RootSchemaProvider`. The schemas are given by an injected `Set<NamedSchema>`. 
+`DruidSchemaCatalog` is the root schema, created by the `RootSchemaProvider`. The schemas are given by an injected `Set<NamedSchema>`. The set of schemas are defined in `DruidCalciteSchemaModule` via a Guice Polybind.
 
 List of schemas:
 
