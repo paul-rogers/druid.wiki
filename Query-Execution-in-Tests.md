@@ -27,7 +27,7 @@
 * The input is a lambda defined in `ScanQueryQueryToolChest.preMergeQueryDecoration()` which just calls its input.
 * `SetAndVerifyContextQueryRunner` adjusts timeout and scatter/gather bytes in the context. No execution part. Just calls its input.
 * `RetryQueryRunner` handles segment retries and merges results from exchanges. This runner handles retries, its child does the initial "wave" of distribution.
-* `TestClusterQuerySegmentWalker.getQueryRunnerForIntervals()` lamda uses `DataSourceAnalysis` to work out the datasource, then works out the segments for the datasource given the query intervals. This then calls `getQueryRunnerForSegments()` which builds a new tree of runners that includes post-merge, merge, pre-merge and table runners. Uses a "conglomerate" to find the query runner factory for a query class, which is just a map from class to factory. For our test query, the factory is `ScanQueryRunnerFactory`. Part of this work uses `JoinableFactoryWrapper`, which does certain join-level query optimizations, though it does nothing for our test query. Then, we get a list of "windowed segments" (`WindowedSegment`) which is a pair of (segment, interval).
+* `TestClusterQuerySegmentWalker.getQueryRunnerForIntervals()` lambda uses `DataSourceAnalysis` to work out the datasource, then works out the segments for the datasource given the query intervals. This then calls `getQueryRunnerForSegments()` which builds a new tree of runners that includes post-merge, merge, pre-merge and table runners. Uses a "conglomerate" to find the query runner factory for a query class, which is just a map from class to factory. For our test query, the factory is `ScanQueryRunnerFactory`. Part of this work uses `JoinableFactoryWrapper`, which does certain join-level query optimizations, though it does nothing for our test query. Then, we get a list of "windowed segments" (`WindowedSegment`) which is a pair of (segment, interval).
 * The interesting bit is then in `TestClusterQuerySegmentWalker.makeTableRunner()` which converts the list of segment windows into a set of `SpecificSegmentQueryRunner` instances. (This adds a `FinalizeResultsQueryRunner`, but one was already added by the caller.) Each has as input a `ReferenceCountingSegmentQueryRunner`. `QueryRunnerFactory` handles "the nitty-gritty details of a query". (Question: do we group segments by server? Seems not.)
 * The per-segment queries run in parallel in a `QueryProcessingPool`, though tests use `DirectExecutorService` which runs the items sequentially in a single thread. Thus, the `SpecificSegmentQueryRunner` runs in a thread managed by the processing pool. This is where the scatter parallelism comes in on the Broker side.
 * The result is wrapped in a query runner which ...
@@ -124,3 +124,87 @@ Starting with `QueryPlus.run()`, the stack of query runners, and the Query NG re
 | `SpecificSegmentQueryRunner` | `ThreadLabelOperator` | Done |
 | `ReferenceCountingSegmentQueryRunner` | `SegmentLockOperator` | Done |
 | `ScanQueryRunner` | `ScanQueryOperator` | Done. Leaf operator. |
+
+## Distribution Mechanism
+
+Druid is based on a two-level scatter-gather process which works as follows:
+
+* `TestClusterQuerySegmentWalker.getQueryRunnerForSegments()` determines the distribution list as a `SegmentReference` provided, not as a list, but rather as a function.
+* This is then fed into a query runner stack with the `makeTableRunner()` as the leaf-most query runner:
+
+```java
+    final QueryRunner<T> baseRunner = new FinalizeResultsQueryRunner<>(
+        toolChest.postMergeQueryDecoration(
+            toolChest.mergeResults(
+                toolChest.preMergeQueryDecoration(
+                    makeTableRunner(toolChest, factory, getSegmentsForTable(dataSourceName, specs), segmentMapFn)
+                )
+            )
+        ),
+        toolChest
+    );
+```
+
+* Inside of `makeTableRunner()` is another query runner stack:
+
+```java
+    return new FinalizeResultsQueryRunner<>(
+        toolChest.mergeResults(
+            factory.mergeRunners(
+                Execs.directExecutor(),
+                FunctionalIterable
+                    .create(segmentsList)
+                    .transform(
+                        segment ->
+                            new SpecificSegmentQueryRunner<>(
+                                new ReferenceCountingSegmentQueryRunner<>(
+                                    factory,
+                                    segmentMapFn.apply(segment.getSegment()),
+                                    segment.getDescriptor()
+                                ),
+                                new SpecificSegmentSpec(segment.getDescriptor())
+                            )
+                    )
+            )
+        ),
+        toolChest
+    );
+```
+
+The above says, starting from the bottom:
+
+* Use the given `factory` to create the actual distribution query runner.
+* Wrap that in a `ReferenceCountingSegmentQueryRunner` which locks the segment in memory (in the test host).
+* Wrap that in a `SpecificSegmentQueryRunner`
+* Do the above for each segment to be queried.
+* Merge these runners, in this case, in the same thread using `Execs.directExecutor()`
+* Merge the results using a query-specific runner given by the tool chest.
+
+Since another merge is done below, it seems there are two levels of merges? Or, the test path presumes things work, so does the same steps that the production code does above the retry query runner?
+
+Then:
+
+* `RetryQueryRunner` invokes a based runner (which) that partitions the query by segment, and sends a request per segment to a data node.
+* `RetryQueryRunner` gathers the resulting sequences, waiting for all servers to report.
+* `RetryQueryRunner` uses a merging sequence to combine results.
+
+It may be that the requested segment is missing from the target data node. In this case:
+
+* The segment walker provides a retry function to `RetryQueryRunner`. For tests, it is `TestClusterQuerySegmentWalker.getQueryRunnerForSegments()` defined as:
+
+```java
+  <T> QueryRunner<T> getQueryRunnerForSegments(Query<T> query, Iterable<SegmentDescriptor> specs);
+```
+
+* The data node returns a query context that contains a (potentially truncated) list of missing segments.
+* `RetryQueryRunner` waits for all servers to report.
+* `RetryQueryRunner` gathers the list of missing segments, and runs the list through the same process as above to launch another scatter/gather wave.
+* `RetryQueryRunner` adds the resulting sequences to the list to merge.
+* `RetryQueryRunner` repeats the process until a wave reports no missing segments, or until a retry limit.
+
+Taking this up a level, there seems to be a non-obvious structure.
+
+* The query runners define an implicit physical plan, with distribution as one of the steps, and with per-slice runners down to the leaf.
+* The segment walker is responsible for not just defining the set of segments, but also for planning the distribution: the per-slice sequence stack, and the merger of the results.
+* A separate mechanism, the `RetryQueryRunner` handles missing segments by retrying the above distribution with a smaller set of segments. `RetryQueryRunner` produces a sequence of sequence: one from each retry "batch."
+
