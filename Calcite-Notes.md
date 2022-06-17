@@ -21,4 +21,55 @@ See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/maste
 
 ## Other Notes
 
-Calcite provides a planner, `Planner` and `PlannerImpl` which appears more of an example. Druid works around the fact that the validator is not visible, but has lots of useful information. Drill, for example, incorporates the functionality 
+Calcite provides a planner, `Planner` and `PlannerImpl` which appears more of an example. Druid works around the fact that the validator is not visible, but has lots of useful information. Drill, for example, incorporates the functionality .
+
+## Parser Table Syntax
+
+Calcite [provides this table syntax](https://calcite.apache.org/docs/reference.html), but the syntax seems incomplete relative to the [actual parser](https://github.com/apache/calcite/blob/master/core/src/main/codegen/templates/Parser.jj).
+
+Calcite provides a way to [extend the table ref syntax](https://github.com/apache/calcite/blob/master/core/src/main/codegen/templates/Parser.jj#L281).
+
+From Calcite docs:
+
+```text
+tableReference:
+      tablePrimary
+      [ FOR SYSTEM_TIME AS OF expression ]
+      [ pivot ]
+      [ unpivot ]
+      [ matchRecognize ]
+      [ [ AS ] alias [ '(' columnAlias [, columnAlias ]* ')' ] ]
+
+tablePrimary:
+      [ [ catalogName . ] schemaName . ] tableName
+      '(' TABLE [ [ catalogName . ] schemaName . ] tableName ')'
+  |   tablePrimary [ hintComment ] [ EXTEND ] '(' columnDecl [, columnDecl ]* ')'
+  |   [ LATERAL ] '(' query ')'
+  |   UNNEST '(' expression ')' [ WITH ORDINALITY ]
+  |   [ LATERAL ] TABLE '(' [ SPECIFIC ] functionName '(' expression [, expression ]* ')' ')'
+```
+
+Inferred syntax from `Parser.jj`:
+
+```text
+FromClause: FROM <TableRef> ...
+
+TableRef: 
+      <TableRefDetails> 
+      [ <Pivot> ] [ <Unpivot> ] 
+      [ [ AS ] SimpleIdentifier [ ParenthesizedSimpleIdentifierList ] ] 
+      [ TABLESAMPLE ... ]
+
+TableRefDetails:
+      <TableRefWithHintsOpt> <TableOverOpt>
+  |   [LATERAL] <ParenthesizedExpression> <TableOverOpt>
+  |   UNNEST <ParenthesizedQueryOrCommaList>
+  |   [LATERAL] TABLE '(' <TableFunctionCall> ')'
+  |   <ExtendedTableRef>
+
+TableRefWithHintsOpt:
+      <CompoundTableIdentifier> [ <CommaSeparatedSqlHints> ] 
+
+CompoundTableIdentifier: 
+      <TableIdentifierSegment> ( . <TableIdentifierSegment> )*
+```
