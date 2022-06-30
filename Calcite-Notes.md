@@ -19,6 +19,24 @@ See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/maste
 
 * SQL is parsed to 'SqlNode'. A converter produces `RelNode`s.
 
+## Calcite Table Functions
+
+* Registered via ...
+
+In `validate()` step:
+
+* `SqlValidatorImpl.performUnconditionalRewrites` looks up the function by name using the operator table, with the result as a `SqlBasicCall`.
+* `DruidOperatorTable.lookupOperatorOverloads` looks up the function (by name). Gets the `SqlOperatorConversion` from the definition by calling `calciteOperator()`, which becomes the result above. (There is only one overload in this case.)
+* Above is repeated a second time during validation.
+* `SqlUtil.lookupSubjectRoutesByName` does the second call, and filters by type which, for our use, is `SqlSyntax` of either `FUNCTION` or `SPECIAL`.
+* `ProcedureNamespace.validate()` calls `valiateImpl()` which calls `getTable()` on the UDF (the `ExternalOperatorConversion`) to get a ? on which it then calls `getRowType()`. Here, it seems each procedure defines a "namespace", of name `CATALOG`.
+* `ExternalOperatorConversion.getTable()` is in the base class.
+It calls `SqlUserDefinedTableMacro.convertArguments()` to get the list of arguments, which are computed from a call to `ExternalTableMacro.getParameters()` compared against the actual operand list.
+* `ExternalTableMacro`
+* `ExternalTableScan`
+* `ExternalTableScanRule`
+* `ExternalDataSource`
+
 ## Other Notes
 
 Calcite provides a planner, `Planner` and `PlannerImpl` which appears more of an example. Druid works around the fact that the validator is not visible, but has lots of useful information. Drill, for example, incorporates the functionality .
