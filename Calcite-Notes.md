@@ -21,7 +21,15 @@ See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/maste
 
 ## Calcite Table Functions
 
-* Registered via ...
+Setup:
+
+* A Calcite `Schema` can hold a `Function`, which may be a compile-time function (AKA "macro".)
+* A `TableMacro` is a kind of `Function` that produces a `TranslatableTable`.
+* The parser reduces the table call to a `SqlStdOperatorTable.COLLECTION_TABLE.createCall()`, which is `SqlCollectionTableOperator`.
+* On the other hand, `EXPLICIT_TABLE` "allows an identifier to be explicitly flagged as a table, For example, `select * from (TABLE t)` or `TABLE t`." (If used, the `TABLE` prefix form can't literally be used? Would clash with current usage?)
+* Thus, the parser invokes `SqlCollectionTableOperator` to create the table function call. At this point, all the parser has is names and operands.
+* `ExternalOperatorConversion` is the bridge from function name to function definition (e.g. `ExternalOperator`.) It is registered via `SqlBindings.addOperatorConversion()` in a Guice module.
+* The `Set` of `SqlOperatorConversion` items is injected into the `DruidOperatorTable`.
 
 In `validate()` step:
 
@@ -32,10 +40,33 @@ In `validate()` step:
 * `ProcedureNamespace.validate()` calls `valiateImpl()` which calls `getTable()` on the UDF (the `ExternalOperatorConversion`) to get a ? on which it then calls `getRowType()`. Here, it seems each procedure defines a "namespace", of name `CATALOG`.
 * `ExternalOperatorConversion.getTable()` is in the base class.
 It calls `SqlUserDefinedTableMacro.convertArguments()` to get the list of arguments, which are computed from a call to `ExternalTableMacro.getParameters()` compared against the actual operand list.
+* `ExternalOperatorConversion.getTable`: “Returns the table in this UDF, or null if there is no table.” The rest is details of how this is done by default.
+* `convertArguments()` converts arguments to Java format. At this point, there is a 1:1 mapping between actual arguments and parameter definitions. The type of the definition is used to coerce the actual argument to the desired type. The list of parameters is obtained from `ExternalTableMacro`.
+* `ExternalOperatorConversion.getTable()` after converting the arguments, calls `ExternalTableMacro.apply()` to “apply” the arguments and return a `TranslatableTable` table. That is, we go from call + arguments to a table node. In this case, a `DruidTable`.
+
+Once we have the Druid table, then the table resolution process kicks in.
+
 * `ExternalTableMacro`
-* `ExternalTableScan`
-* `ExternalTableScanRule`
-* `ExternalDataSource`
+* `ExternalTableScan` - Rel node for the table scan. Holds the Druid table and JSON mapper.
+* `ExternalTableScanRule` - Converts the `ExternalTableScan` rel node into a `DruidQueryRel`.
+* `ExternalDataSource` - Attached to a `DruidTable` to define the external data source.
+
+From Drill:
+
+* `SqlKind.COLLECTION_TABLE` is said to support `TABLE(udx(x, y, z))`, which is close to what we want.
+* Specifically, `TABLE(<file name>(<pluginProp> => <value>, ...))`
+* Drill has a way have "udx" above reference a format plugin.
+* Used in `DrillTableInfo` to do the parameter/arg conversion.
+* Inside, the only argument must be a `SqlUserDefinedTableMacro`, with the first argument as an identifier.
+* Can also be an `SqlKind.IDENTIFIER` directly.
+* From plugins, get the list of fields, convert to args, use plugin name (?) to define a table within the proper schema namespace.
+* This means that the set of arguments is known ahead of time: by inspecting the format plugin.
+
+Other notes:
+
+* `OperandTypes.VARIADIC`: "Operand type-checking strategy for an operator which takes no operands."
+* `TranslatableTable`: "Extension to [Table](https://calcite.apache.org/javadocAggregate/org/apache/calcite/schema/Table.html) that specifies how it is to be translated to a [relational expression](https://calcite.apache.org/javadocAggregate/org/apache/calcite/rel/RelNode.html). It is optional for a Table to implement this interface. If Table does not implement this interface, it will be converted to an [EnumerableTableScan](https://calcite.apache.org/javadocAggregate/org/apache/calcite/adapter/enumerable/EnumerableTableScan.html). Generally a Table will implement this interface to create a particular subclass of RelNode, and also register rules that act on that particular subclass of RelNode."
+* The operator's `deriveType()` method is called with `SqlValidator` and `SqlValidatorScope`, which is used to look up names, such as table names.
 
 ## Other Notes
 
