@@ -46,6 +46,32 @@ Calcite's table hierarchy:
 
 A `DruidTable` represents a datasource and implements `TranslatableTable` along with an associated `DataSource`. Here the naming gets confusing: a `DataSource` is a JSON-serializable object that represents multiple things including a "table" (datasource). The `DataSource` is a non-SQL concept, and so has a foot in Druid-land.
 
+## Functions
+
+Druid maintains a `DruidOperatorTable` for the Druid-defined operators. Definitions are injected via Guice in the form of a `SqlOperatorConversion` which provides Druid-specific functionality, and a `calciteOperator()` method to produce the Calcite form of the operator, which is what Calcite uses. The operator concept is a type of AST node, and so is constant. The corresponding AST node is a `SqlCall` of some form.
+
+For a table macro, there appear to be multiple levels.
+
+* `ExternalOperatorConversion`: Druid-specific, provides the operator: `ExternalOperator`
+* `ExternalOperator extends SqlUserDefinedTableMacro`, which defines the argument signature.
+* The actual work is done by `ExternalTableMacro implements TableMacro`, injected into `ExternalOperatorConversion`, and passed to the `SqlUserDefinedTableMacro` constructor.
+* `ExternalTableMacro.TranslatableTable apply(final List<Object> arguments)` accepts a list of positional arguments, parses them as JSON, and builds the `DruidTable.`
+* The `SqlUserDefinedTableMacro` class provides `TranslatableTable getTable(.)` which converts positional operands from Calcite to Java form, and calls the above `apply(.)` method.
+* `ProcedureNamespace.validateImpl()` checks for the `SqlUserDefinedTableMacro` class. If the operator is of that type, it passes the call binding arguments to the above, and uses the table to get the table type.
+* Later, `SqlToRelConverter.convertCollectionTable()` expects a node of type `SqlUserDefinedTableMacro` calls `getTable(.)` again, this time with the operands without conversion (?).
+
+Notes:
+
+* The above suggests there is benefit in doing some caching in the AST nodes to avoid multiple resolutions of the function. 
+* All the validation wants is the table type (schema). When this is provided externally (via the mechanism we're trying to create), we don't even need the table.
+* `SqlUserDefinedTableMacro` handles conversion of operands (twice). It is the thing to change to change how operands are handled.
+
+Call resolution sequence:
+
+* `ProcedureNamespace.validateImpl(.)` special cases `SqlUserDefinedTableMacro`.
+* `SqlCallBinding` permutes operands. (Hence, must be replace to handle our case.)
+* `SqlUserDefinedTableMacro` converts operands to Java. But, methods are private, so must be cloned.
+
 ## External Tables
 
 `ExternalDataSource`: plan-only external tables, derived from `DataSource`. consists of:
