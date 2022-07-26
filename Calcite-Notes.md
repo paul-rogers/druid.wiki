@@ -122,3 +122,14 @@ TableRefWithHintsOpt:
 CompoundTableIdentifier: 
       <TableIdentifierSegment> ( . <TableIdentifierSegment> )*
 ```
+
+## AST-to-Rel Conversion
+
+The AST is that produced by the Calcite SQL planner. "Rel" (relational element) nodes are a set of relational operators and related items on the path to a physical query plan. The `CalcitePlanner` (Druid's version of `PlannerImpl`), `rel(.)` method does the deed.
+
+* The `SqlToRelConverter` class does the conversion.
+* It is parameterized with the validator, the catalog reader, the config and a few other items.
+* The `convertQuery()` method takes the validated SQL node and produces the root rel.
+* A few follow-on operations occur.
+
+In the planner test framework the rel returned from conversion is visible in the `plan` section of a test case.
