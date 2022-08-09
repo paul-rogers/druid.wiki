@@ -1,3 +1,7 @@
+## Introduction
+
+See `Glossary` for concepts, and the set of patterns which Calcite uses.
+
 ## Terms
 
 * `RexNode`: [scalar expression](https://calcite.apache.org/docs/algebra.html#scalar-expression-methods)
@@ -18,6 +22,29 @@
 See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/master/2021/calcite-meetup-january/an-introduction-to-query-processing-and-apache-calcite.pdf):
 
 * SQL is parsed to 'SqlNode'. A converter produces `RelNode`s.
+
+## Type Inference
+
+Type inference happens in `SqlValidatorImpl`. The validator walks the tree to, among other things, validate the type of each node. Basics:
+
+* The planner invoked the `CanclitePlanner.validate()` method.
+* The validator invokes `validateQuery()` to walk the `SELECT` nodes.
+* If our expression is in the `SELECT` list (the most common case), then `validateSelectItem()` does the work.
+* `deriveType()` computes the type of that one item.
+* Most expressions are functions. The `accept()` method of the function does the function-specific validation.
+* The `DeriveTpyeVisitor` drives the process by validating operands. The visitor itself is not recursive: a different instance is used for each expression level.
+* Each function has a `deriveType` implementation which invokes `valdateOperands` and then `inferReturnType`.
+
+The result is that each function is responsible for its own type inference. Along the way:
+
+* The validator builds up a map from node to type. The recursive process will repeatedly ask the type of a node. The validator uses the cache to avoid running the type inference multiple times. Note that this means that node type is *not* an attribute of the `SqlNode`, it is kept in a separate work space.
+* `checkOperandTypes` checks if an operand can be cast from its actual type to the desired argument type.
+* While one might expect `deriveType()` to build up a list of operand types, it does so indirectly: first putting the types in the cache, then pulling them out again.
+* `deriveType()` says that "type coercion" is disabled "for builtin operator operands". Since "they are handled by the TypeCoercion specifically". 
+* `deriveType()` sets the operator on the call, then lets the call validate the operands.
+* An elaborate mechanism exists to infer types, based on a set of rules. For plus, the rule in question is `ReturnTypes.LEAST_RESTRICTIVE`, based on a call to `SqlTypeFactory.leastRestrictive()`, which computes the widest of the operand types.
+
+Each `SqlCall` provides a type inference algorithm in the form of `SqlOperandTypeInference`. `InferTypes` provides some standard forms: `FIRST_KNOWN`, `RETURN_TYPE`, etc. Functions (presumably operators) can provide a custom version. Oddly, the addition operator uses `FIRST_KNOWN`. (Question, when is widening done?)
 
 ## Calcite Table Functions
 
