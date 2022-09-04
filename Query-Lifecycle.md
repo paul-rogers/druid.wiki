@@ -127,7 +127,7 @@ The table runner manages the "scatter" portion of the query via a `VersionedInte
 
 *Note: At least in the test path, the code seems to assume that every query segment is covered by a segment: there is no obvious path to handle where a query is for an interval that matches no segments.*
 
-With the list of segments in hand, the code creates either a `NoopQueryRunner` if there are no segments, or another stack of query runners:
+With the list of segments in hand, the code creates either a `NoopQueryRunner` if there are no segments, or another stack of query runners. See below for the test stack:
 
 * `FinalizeResultsQueryRunner`
 * `QueryToolChest.mergeResults`
@@ -137,6 +137,69 @@ With the list of segments in hand, the code creates either a `NoopQueryRunner` i
   * `ReferenceCountingSegmentQueryRunner`
 
 *Note: There is redundancy in the two above query runner stacks. The redundancy seems harmless and may occur only in the test path.*
+
+The `ReferenceCountingSegmentQueryRunner` locks each segment. It then uses `QueryRunnerFactory.createRunner()` to create the query-specific query runner.
+
+### Test Stack
+
+The Calcite test framework is a bit of a mixture of Broker and Historical query runners, with test-specific bits thrown into the mix. For a Scan query, the stack is roughly:
+
+For the test framework `TestClusterQuerySegmentWalker`:
+
+* `QuerySwappingQueryRunner` (perhaps only for tests?)
+* `FinalizeResultsQueryRunner`
+* `QueryToolChest.postMergeQueryDecoration`
+* `QueryToolChest.mergeResults`
+
+In `TestClusterQuerySegmentWalker.makeTableRunner()`:
+
+* `FinalizeResultsQueryRunner`
+* `QueryToolChest.mergeResults`
+* `QueryRunnerFactory.mergeRunners` (marked as deprecated)
+* For each segment:
+  * `SpecificSegmentQueryRunner`
+  * `ReferenceCountingSegmentQueryRunner`
+
+From `ReferenceCountingSegmentQueryRunner` which calls `QueryRunnerFactory.mergeResults`. This method is typically complex and introduces multiple new levels of query runners and sequences. For the scan query:
+
+* Returns an inline `QueryRunner` which:
+  * Concatenates results, if no ordering
+  * Sorts the segment results, if needed
+  * Does an n-way merge, if there is ordering.
+  * Applies the limit, if any
+
+(TODO) `QueryToolChest.mergeResults()` - For the scan query:
+
+* Inline query runner which adds
+  * Inline limit sequence
+  * Inline offset sequence
+
+From `QueryRunnerFactory.createRunner()` and a scan query:
+
+* `ScanQueryRunner`
+
+*Note*: The above can be very confusing because the logic appears in multiple places:
+
+* `SegmentWalker`
+* `QueryRunnerFactory`
+* `QueryToolChest`
+
+#### `QueryRunner` Builder Calls
+
+* `QueryLifecycle.execute()`
+* `QueryPlus.run(QuerySegmentWalker, ResponseContext)`
+* `BaseQuery.getRunner(QuerySegmentWalker)`
+* `SegmentSpec.lookup(Query, QuerySegmentWalker)`
+* `QuerySegmentWalker.getQueryRunnerForSegments(Query, Iterable<SegmentDescriptor>)`
+* `ClientQuerySegmentWalker.getQueryRunnerForSegments(Query, Iterable<SegmentDescriptor>)`
+* `TestClusterQuerySegmentWalker.getQueryRunnerForSegments(Query, Iterable<SegmentDescriptor>)`
+* TestClusterQuerySegmentWalker.makeTableRunner(...)`
+* ...
+* `QueryRunnerFactory.mergeRunners()`
+
+The tortuous call path seems to be because of the need to return a `QueryRunner` rather than information used to create a query runner.
+
+Once this call is done, then execution bubbles back up and we call `QueryRunner.run()` on the query runners produced.
 
 ### Broker Stack
 
@@ -159,6 +222,16 @@ Then, the code uses `FluentQueryRunnerBuilder` to create more of the stack (this
 * `CPUTimeMetricQueryRunner`
 
 The stack now unwinds back to `QueryPlus.run()`, which has just received the root `QueryRunner`. The code now calls `run()` on this query runner to run (actually, plan) the query.
+
+### Query Processing Pool
+
+The above was written assuming that the entire query runs in a single thread, as occurs in the scan query (and in the test stack). However, most queries use an async model. `QueryProcessingPool` is the class that manages the pool of threads.
+
+* `ForwardingQueryProcessingPool` is a wrapper for single-threaded execution.
+
+`QueryRunnerFactory.mergeRunners(QueryProcessingPool, Iterable<QueryRunner<T>>)` accepts the per-segment query runner list. This method then creates another stack of query runners to handle the scatter/merge operation.
+
+----- 
 
 ### Main "Plan" Phase
 
