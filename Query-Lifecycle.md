@@ -4,7 +4,13 @@ The query arrives in `QueryResource.doPost()` where it is authorized, etc. A `Qu
 
 The Druid code is cleverly designed so that much of the query lifecycle is agnostic about whether it runs on the broker or in a data node. This makes describing the query a bit difficult: large parts are identical, other parts differ.
 
-A Druid query has roughly two parts: planning what is to be done, then doing it. These are not called that in Druid; we just adopt those names to help the explanation. Planning itself is split into two phases we call "early" and "main". The resulting phases are thus:
+A Druid query has roughly three parts: 
+
+1. A description of the query (the "native query"),
+2. Planning what is to be done (in the oddly-named `QueryRunner`s),
+3. Doing it via the execution stack.
+
+These this breakdown and these names are not actually used in Druid; we just adopt those names to help the explanation. Planning itself is split into two phases we call "early" and "main". The resulting phases are thus:
 
 * The "early plan phase" covers the part which is independent (mostly) of the specific kind of query. This phase deals with the data source, segments, and obtaining the query-specific mechanisms. The early phase constructs a "stack" of query runners.
 * Then, in the "main" planning phase, the query runners (really, query planners) assemble sequences that will do the work.
@@ -16,22 +22,123 @@ The phases repeat on each node: once on the broker, then again on every data nod
 
 The broker is responsible for scattering queries to the data nodes, gathering the results, and merging them. The merge operation is also done on the historical nodes and so this part of the query is very similar across the two nodes. The parts before and after the merge differ, however.
 
-### Early "Plan" Phase
+### Query Definition
 
-Whether the query arrives as a native query, or is translated from a SQL query, the key call is to `QueryLifecycle.execute()`, which runs (actually, plans) the query by wrapping the query in a `QueryPlus`, runs (actually plans) the query (see below) and returns a `QueryResponse` that combines the query results (actually, a mechanism to start execution and generate results) and the `ResponseContext`: extra "out of band" information returned to the client about the query.
+A Druid query is comprised of multiple parts:
 
-`QueryPlus` is a holder for the query, along with two other items: metics and identity. The query itself is meant to be serialized to JSON and provides a catch-all "context" field for other data. However, the metrics and identity should not be serialized, so can't be part of the context, and are thus held outside the query in the `QueryPlus`.
+* The native query
+* A query context of name/value pairs (stored as part of the native query)
+* An authentication result which says which actions are legal for a given user
 
-`QueryPlus.run()` first obtains the segments for the query, then runs the query using the top-level `QueryRunner`. `QueryPlus` obtains a `DataSourceAnalysis` to get the segments for the requested intervals. `DataSourceAnalysis` handles three kinds of data sources: a query (like SQL view?), a join, or a simple data source. We'll assume our query is a simple datasource. In this case, it simply gives us the intervals from the query for this data source in the form of a a `QuerySegmentSpec`.
+The result from running a query has two parts:
 
-`QueryPlus.run()` also takes a `QuerySegmentWalker` which translates from intervals to segments. 
+* The data, in the form of a `Sequence`
+* A `ResponseContext, with the non-data information about the query
 
-`QuerySegmentWalker.lookup()` calls `QuerySegmentWalker.getQueryRunnerForIntervals()` to provide a `QueryRunner` for the intervals in the `QuerySegmentSpec`.  In the broker, the `ClientQuerySegmentWalker` implements the `QuerySegmentWalker` interface. `ClientQuerySegmentWalker.getQueryRunnerForIntervals()` does these steps:
+A `QueryPlus` abstraction wraps:
 
-* Obtain the `QueryToolChest` for the query from `QueryToolChestWarehouse` using the query class as the key.
+* The native query
+* User identity
+* Metrics
+
+`QueryPlus` is a holder for the query, along with two other items: metics and identity. The query itself is meant to be serialized to JSON and provides a catch-all "context" field for other data. However, the metrics and identity should not be serialized, so can't be part of the context, and are thus held outside the query in the `QueryPlus`. The `QueryPlus` is pass throughout the plan (`QueryRunner`) phase.
+
+### Submit a Query
+
+Native queries arrive in one of two ways:
+
+* As a native query, which includes authorization and other setup steps,
+* Translated from a SQL query, where authorization and setup has already been done.
+
+Both paths call is to `QueryLifecycle.execute()`, which runs (actually, plans) the query:
+
+* Wrap the query and identity in a `QueryPlus`,
+* Run the query (see below)
+* Return a `QueryResponse` that combines the query results (actually, a mechanism to start execution and generate results) and the `ResponseContext`: extra "out of band" information returned to the client about the query.
+
+### Segment Resolution Phase
+
+`QueryPlus.run(QuerySegmentWalker, ResponseContext)` starts the process with the entire set of information that describes as query:
+
+* `QueryPlus`
+  * Native Query (`Query`)
+  * User identity
+  * Metrics (to be added later)
+* `QuerySegmentWalker`: which translates data source intervals into segments
+* `ResponseContext` to hold non-data query state.
+
+#### `QueryPlus.run(QuerySegmentWalker, ResponseContext)`
+
+`QueryPlus.run()` rearranges the arguments and calls a query-specific top-level runner. Then, the code calls `QueryRunner.run(QueryPlus, ResponseContext)` to invoke that runner. (Again, a "query runner" is really a "query planner".) The `run` call returns a `Sequence` which, when read, actually runs the query.
+
+### `Query.getRunner(QuerySegmentWalker)`
+
+One might expect that calling `Query.getRunner()` would return a runner specific to a query type. In fact, that's not what happens. Instead, this method identifies the set of segments required for the query. Instead, this step determines how to access the segments associated with the query using a `QuerySegmentSpec` obtained from a `DataSourceAnalysis`.
+
+`DataSourceAnalysis` accepts the data source name and query segment spec (`QuerySegmentSpec`) and returns the same. `DataSourceAnalysis` handles three kinds of data sources: a query (like SQL view?), a join, or a simple data source. We'll assume our query is a simple datasource. In this case, it simply gives us the intervals from the query for this data source in the form of a `QuerySegmentSpec`.
+
+The code then calls `QuerySegmentSpec.lookup(Query, QuerySegmentWalker)` to provide a `QueryRunner` for the intervals to get a `QueryRunner`.
+
+In the typical case of multiple segments, `MultipleSpecificSegmentSpec.lookup(Query, QuerySegmentWalker)` calls `QuerySegmentWalker.getQueryRunnerForSegments(Query, List<SegmentDescriptor>)` to get a `QueryRunner` for those segments.
+
+Segment lookup is quite complex. Some cases handled:
+
+* Global (AKA "broadcast") segments available on all nodes.
+* Segments on remote notes (e.g. historicals)
+
+The method then rewrites the query with the "globalized" query (which is the only kind supported in the SQL "Calcite Tests").
+
+### Query-Specific Query Runner
+
+Once the segments are identified, the `QuerySegmentWalker` does the actual work of obtaining a query-specific runner by calling `QueryToolChestWarehouse.getToolChest(Query)` which routes the request to the `QueryRunnerFactoryConglomerate` (that is, a collection of factories) which typically looks up the `QueryRunnerFactory` for a given query class. `QueryRunnerFactory` produces both a `QueryRunner` and a  `QueryToolChest` (as well as handling some merge tasks).
+
+*Note: the above may not be entirely right. Actually, it seems that the query toolchest is fetched multiple times: the above is just one of those times; this may not be the "main" fetch.*
+
+*Note: It would seem that combining segment resolution and query-specific runner resolution combines concerns which should be separate. This is likely the result of design drift over time, but is an opportunity for simplification.*
+
+In the broker, the `ClientQuerySegmentWalker` implements the `QuerySegmentWalker` interface. For the test framework `TestClusterQuerySegmentWalker`:
+
 * Obtain a full description of the data source. For a regular Druid datasource, the result seems to be just the name we started with.
-* Determine if the data source is a special one (such as a system table) which can be served on the broker itself. We'll assume ours is a full Druid data source.
-* If the data source is a regular one (we'll assume this case), build up the stack of query runners.
+* Resolve the `QueryRunnerFactory`. Make sure the query is supported.
+* Analyze the data source using `DataSourceAnalysis`.
+* Assert that the table must be concrete.
+* Obtain the tool chest from the factory.
+* Tasks associated with joins (details omitted in this summary since we focus on a single-table query)
+* Define the upper-stack of query runners.
+
+### Top-Most Query Runners
+
+The top-most stack of query runners handles the "gather" portion of the "scatter/gather" query mechanism. In general:
+
+* Merge results
+* Issue "scatter" messages to data nodes
+
+In detail:
+
+* `QuerySwappingQueryRunner` (perhaps only for tests?)
+* `FinalizeResultsQueryRunner`
+* `QueryToolChest.postMergeQueryDecoration`
+* `QueryToolChest.mergeResults`
+* table runner stack: see below
+
+### Table Runner
+
+The table runner manages the "scatter" portion of the query via a `VersionedIntervalTimeline` which identifies which available segments cover which time intervals. The first case is simple: if there are no (loaded) segments for a table, then there is nothing to query. Otherwise, the code identifies the segment(s) covered by each interval in the query. This produces a `List<WindowedSegment>`. Each `WindowedSegment` is a (`ReferenceCountingSegment`, `Interval`) pair: that is, a segment and the interval to query within that segment.
+
+*Note: At least in the test path, the code seems to assume that every query segment is covered by a segment: there is no obvious path to handle where a query is for an interval that matches no segments.*
+
+With the list of segments in hand, the code creates either a `NoopQueryRunner` if there are no segments, or another stack of query runners:
+
+* `FinalizeResultsQueryRunner`
+* `QueryToolChest.mergeResults`
+* `QueryRunnerFactory.mergeRunners` (marked as deprecated)
+* For each segment:
+  * `SpecificSegmentQueryRunner`
+  * `ReferenceCountingSegmentQueryRunner`
+
+*Note: There is redundancy in the two above query runner stacks. The redundancy seems harmless and may occur only in the test path.*
+
+### Broker Stack
 
 The stack Broker query runners includes, from to to bottom:
 
