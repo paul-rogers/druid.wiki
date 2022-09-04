@@ -17,7 +17,17 @@ Query types:
 
 ## Native Query "Planner"
 
-This area will be the hardest to untangle. See [[Query Lifecycle]] for the current design.
+This area will be the hardest to untangle. 
+
+### Current Design
+
+See [[Query Lifecycle]] for the current design. Challenges include:
+
+* Multiple query runner factories & tool chests.
+* Multiple segment walkers which correspond to multiple execution environments.
+* Multiple query processing pool implementations.
+
+### Revised Design
 
 Goals:
 
@@ -37,9 +47,10 @@ Crude steps:
   * Segment resolution
   * Overall scatter/gather structure
   * Query-specific bits
-* As above, but with operator descriptions (physical plan) rather than physical operators.
-  * Add plan-to-execution translation layer.
 * Query-specific translators.
+  * Translate the native query to a logical plan. (Query-specific with common helpers.)
+  * Analyze the logical plan to produce a physical plan. (Mostly independent of query type, perhaps with helpers?)
+  * Translate the physical plan to use operators. (Hopefully mechanical.)
 
 A key question is whether there is one translator, with subclasses for each query type (the existing model, more-or-less), or query-type specific translators, that use common components for shared bits. The hunch at present is to prefer the latter, since each query type is pretty complex.
 
@@ -53,6 +64,33 @@ General thought: spiral outward. Once a large enough section is "wrapped", refac
 * `QueryRunnerFactory`s. Evolve to create a native query planner. Or, create a new class and put into the same registry somehow.
 
 Changing this part of the stack will break backward compatibility: extensions will no longer work since the underlying mechanism changes. So, a goal is to preserve the old mechanism and run the new one in parallel. That was done for `QueryRunner`s, thought is needed for how to do it for other areas. The split might be that if a query class provides a new "factory", then use it, else go the old route.
+
+Possible approach:
+
+* Convert scan and timeseries queries to use operators.
+  * Query profile shows no "holes".
+  * Ideally have a set of tests for the various native query variations.
+* Create a native query translator for the above, leaving others unchanged.
+  * `QueryLifecycle.execute()` chooses the path.
+  * Materialize the key bits of the query rather than the current system of lambdas, etc. (Doing so will break APIs.)
+* Convert group query & widen operators (async) and query translators
+* Tackle other query types
+  * `ScanQuery` (mostly done)
+  * `TimeseriesQuery` (in progress)
+  * `SegmentMetadataQuery`
+  * `GroupByQuery`
+  * `DataSourceMetadataQuery`
+  * `SearchQuery`
+  * `MovingAverageQuery`
+  * `TimeBoundaryQuery`
+  * `TopNQuery`
+
+The query translators must also work step-by-step.
+
+* Isolate the segment-related bits.
+* Refactor the segment walkers to assist with this bit, keeping `QueryToolChest`.
+* Pull logic out of `QueryToolChest` into the native planner.
+* Goal: native planner produces the operator set.
 
 ## Row Structure
 
