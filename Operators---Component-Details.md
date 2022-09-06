@@ -98,19 +98,95 @@ Sketch:
 * Use `Operators.toList()` to create the materialized list.
 * Create a new `ListReader` to read from the list. (Done)
 * Create a `SimpleCallable` that extends `AbstractPrioritizedQueryRunnerCallable`. (Done)
-* Generalize `FragmentContext` into a `QueryContext` (but use another name)
-  * Query tracks the fragments and their relations
-  * Operators are added to fragments
+* Generalize `FragmentContext` into a `FragmentManager` and `QueryManager`
+  * Query tracks the fragments and their relations (Done)
+  * Operators are added to fragments (Done)
   * Query gets its status from fragments
   * On close, query delegates... how?
-* For now, use a single fragment context, since the current structure is not suited to multiple threads
-  * To do multiple threads well, a thread should take a physical plan, and create the operators in that thread.
-  * Or, the operators should be created in a fragment tree, with operators per thread isolated in child nodes.
-* Ensure that the operator registration & profile methods are thread-safe.
-* Create a callable which runs the sub-fragment (later, a full fragment):
-  * Gathers the results into a list.
+  * Holds a collection of fragments (Done)
+  * Available from each fragment context (for now) (Done)
+  * Fragment contexts work per fragment (thread) as today.
+  * Query closes root fragment, ensures others are closed
+  * Fragment failures bubble up to the query
+* Fragment, operator numbering
+  * Fragment numbers for logical layers
+  * Instance numbers within logical layers
+  * Operator numbers within fragments
+* Profile creation
+  * Split operator tree from profile data
+  * Simple tree, reporting for root
+  * For children, first group by logical fragment
+  * Then, try to combine physical fragments by operators
+  * This means creating the operator tree for each fragment, then compare them to create groups
+  * If one group, include child fragment inline with parent. Else, include stub and list children by groups
+* Create a "materialized list scatter/gather"
+  * Holds the set of child fragments
+  * Holds the set of leaves that read from the child fragments
+  * Starts the workers on `open()`, and waits for completion.
+  * Use futures to gather lists and/or failures.
   * Captures any exception into the fragment context.
   * Closes the sub-fragment upon completion of the thread (which updates profile stats)
   * Passes the exception (or a generalized one) to the caller to be given to the recipient of the future
-* Version of the `ListReader` which obtains the list from a `Supplier` which wraps (or is) the `Future`
+  * Buffers list of lists (yuck!)
+  * `next()` returns the one & only list of lists
+* List-of-list-based operators
+  * Concat
+  * Merge
+  * Flatten
 * Use a merge or concat operator to combine the results.
+  * Planner chooses concat, merge or nothing depending on segment count & query details
+  * Operator tree looks like???
+
+```text
+01-01 Upstream
+|
+01-02 Concat|Merge|Null
+|
+01-03 List Scatter/Gather
+|
+02-01 List Materializer
+|
+02-02 Child
+...
+
+01-02 List Concat
+  Input count: x
+  Row count: x
+
+01-03 List Scatter/Gather
+  Segment 1
+    Segment: xxxx
+    Fragment: 02-01
+    Row Count: xxx
+    Wait time: xxx
+    Total time: xxx
+  Segment 2
+    ...
+
+02-01 Child
+  01:
+    Row Count: x
+```
+
+If the child fragments are not all the same:
+
+```text
+|
+02-01 List Materializer
+|
+02-02 (Various)
+
+Fragment 02 (instances 01, 04, 05)
+
+02-01 List Materializer
+|
+02-02 Scan Query
+
+Fragment 02 (Instances 02)
+
+02-01 List Materializer
+|
+02-02 Null
+
+```
+
