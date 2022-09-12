@@ -1,3 +1,33 @@
+## TimeSeries Engine
+
+See `TimeseriesQueryEngine`.
+
+* One Guice-created engine per server.
+* Uses a buffer pool.
+* Operates on a single segment.
+* `process()` is really "plan" and should appear in the planner.
+* Handles vectorized and non-vectorized cases. Create these as separate operators.
+
+Non-vectorized:
+
+* Uses `QueryRunnerHelper` to make the cursors, then map cursors to functions (Alter the scan query operators to follow)
+* `Sequences.filter` acts as a sequence filter. Equiv is the `FilteringOperator`. But here, it just ignores null values.
+* Each cursor:
+  * Create aggregators
+  * Aggregate rows using aggregators
+  * Convert aggregators to a time series result
+  * Close the aggregators
+
+For vectorized:
+
+* Makes one vectorized cursor
+* Uses `VectorCursorGranularizer` to ???
+
+Cursors
+
+* The cursor does not deliver rows, instead it uses selectors to write values to some target location.
+* Cursors handle filtering, interval filtering, virtual (computed) columns, granularity and asc/desc order (ordered by what?)
+* Regular cursors can produce multiple (in theory, but not in practice?), vector cursors produce only one.
 
 ## TimeSeries Something
 
