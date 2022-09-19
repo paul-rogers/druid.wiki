@@ -16,3 +16,4 @@ To enable multi-tier queries, refactor the existing query structure to be operat
 * [[Early Investigation|Operators - Early Investigation]]
 * [[Additional Analysis|Operators - Additional Analysis]]
 * [[Component Details|Operators - Component Details]]
+* [[GroupBy Query|Operators - GroupBy Query]]
