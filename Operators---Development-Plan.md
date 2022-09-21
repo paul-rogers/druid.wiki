@@ -13,6 +13,10 @@ PRs:
 * Optimize away the ad-hoc bits: move toward a more typical row format
 * Abstract out the HTTP protocol. Add Gian's new network protocol.
 * Introduce multiple tiers. Requires new server type.
+* Push rework below the `Cursor` level: revisit storage adapters
+  * Adapters assume that Druid will do the work
+  * Segment adapter negotiates push-down of operations it can handle
+  * CSV, etc. are simple layers; they don't try to simulate segments
 
 ## Other Tasks
 
