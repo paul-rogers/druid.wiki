@@ -1,0 +1,41 @@
+## Goals
+
+* Unit testing - maintain existing tests
+* Integration tests - use existing tests in a full server
+* Additional plan state capture for use in catalog, operators project
+
+## Current State
+
+* Unit tests tied to `BaseCalciteQueryTest` which is tied to the test infra setup.
+* PR to compartmentalize the above, with plan to make it Guice-based
+* Proposal for a separate planner test framework
+  * But, there is push-back that it may be too complex, two ways to do things
+* Plans for eventual single-server deployment model
+  * But, not there yet. When it is, tests should run against full server in this mode
+
+## Potential Plan
+
+* Revise the current refactor PR to create a test builder
+* Current set of test functions are a wrapper on top of the builder
+* Need a way to handle setup done outside of the test function (vectorize, etc.)
+* Both Calcite test, and the proposed framework, use the same test builder, infra
+* Evolve infra to be Guice based
+* Create a data set for ITs that mimics that used in UTs
+* Use the builder, revised framework, and above data to run UT queries in ITs
+* When single-serve is available, reuse same code to run in that mode
+
+## Details
+
+* Both approaches use a test builder, test fixture
+* Calcite tests wrap the builder
+* Easy path to explicitly use the builder, but must use clone of the `testQuery` functions.
+* Each test captures state to implicitly pass into the builder (i.e. vectorize)
+* Planner test use file format to build the same test
+* Test fixture does requested comparisons
+* Calcite version set up to do only the existing comparisons
+
+## Development Tasks
+
+* In framework refactor, add the test builder
+* Revisit planner test files PR to ensure that the tests can use the framework
+* Later (?), extend fixture to handle additional items from planner test
