@@ -19,6 +19,7 @@ Projects
 * [[Single Process]]
 * [[ZooKeeper Replacement]]
 * [[Toward Operators]]
+* [[Planner Tests]]
 
 Helpful Resources
 
