@@ -39,3 +39,36 @@
 * In framework refactor, add the test builder
 * Revisit planner test files PR to ensure that the tests can use the framework
 * Later (?), extend fixture to handle additional items from planner test
+
+## Query Test Builder/Runner Details
+
+### Requirements
+
+Inputs:
+
+* Vectorize option
+* SQL
+* Context
+* Parameters
+* Auth
+* Query log hook
+
+Verifications:
+
+* Native query (as an object)
+* Native query (as text)
+* Expected results
+* Expected exception
+* Verify resources
+
+### Contraints
+
+### Druthers
+
+There are many variables and modes. It will be hard to handle them all in one big class. Find a way to decompose.
+
+* Stack of runners, each of which does some specific setup. Generalize from calcite tests, planner tests.
+* Query runner with set of capture objects, set can influence setup, grabs and holds results
+* Verification objects which take an expected value and capture to verify state.
+* Builder which gathers all the options
+* Analyzer to convert options to the items listed above
