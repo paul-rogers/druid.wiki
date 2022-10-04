@@ -1,11 +1,11 @@
 ## Plan
 
-* Prototype for group-by query
+### PR Plan
 
-PRs:
+* Basics
+  * Operator framework: excludes actual query code
+  * Scan query
 
-* Operator framework: excludes actual query code
-* Scan query
 * Timeseries query
 * Other queries
 * Insert physical plan between query runner and operators
@@ -17,6 +17,10 @@ PRs:
   * Adapters assume that Druid will do the work
   * Segment adapter negotiates push-down of operations it can handle
   * CSV, etc. are simple layers; they don't try to simulate segments
+
+Investigations
+
+* Prototype for group-by query
 
 ## Other Tasks
 
