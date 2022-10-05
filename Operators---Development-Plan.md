@@ -28,12 +28,17 @@ Goal:
 
 Tasks:
 
-* New branch
-* Port over the usual collection of files.
-* Port over the scan query operators.
-* Port over the generic operators.
+* Rebase op-step3 on master.
+* Fix merge issues.
 * Run a test run with operators enabled.
-* Perhaps fine the benchmarks and try those.
+* `DruidUnionRel`
+  * As designed, runs independent queries, then concats results
+  * Change to have a root segment with a union operator, with child frags (each frag has a separate query)
+* Test on Broker, historical pair.
+  * Ingest data
+  * Run queries in old mode & verify.
+  * Run queries in op mode & verify.
+* Perhaps find the benchmarks and try those.
 
 ### Investigations
 
