@@ -18,7 +18,24 @@
   * Segment adapter negotiates push-down of operations it can handle
   * CSV, etc. are simple layers; they don't try to simulate segments
 
-Investigations
+### First PR Plan
+
+Goal:
+
+* Broaden discussion. (There will likely be much resistance this first go-round.)
+* Establish a toehold.
+* Make the concept more concrete to other devs.
+
+Tasks:
+
+* New branch
+* Port over the usual collection of files.
+* Port over the scan query operators.
+* Port over the generic operators.
+* Run a test run with operators enabled.
+* Perhaps fine the benchmarks and try those.
+
+### Investigations
 
 * Prototype for group-by query
 
