@@ -72,3 +72,57 @@ There are many variables and modes. It will be hard to handle them all in one bi
 * Verification objects which take an expected value and capture to verify state.
 * Builder which gathers all the options
 * Analyzer to convert options to the items listed above
+
+## Notes on Refactoring to "Builders"
+
+Planner test plan
+
+Goal:
+
+* Guice based in both paths
+* Start with Calcite Test
+
+Thoughts:
+
+* Start with the existing per-test injector.
+* Turn into a shared injector later
+* Leave test code in base Calcite test
+
+* The existing thing works, but is not Guice focused
+* Planner tests need more control, hence the builder
+
+* One path is to evolve the current stuff toward a builder
+
+* The core issue seems to be the schema, conglomerate mess
+* So, first step is to wrap what's there? New builder?
+* Convert existing tests.
+
+
+Details:
+
+BeforeClass:
+
+* ResourceCloser
+* Conglomerate
+
+Before:
+
+* Walker - createQuerySegmentWalker(), is overridden
+* Engine - createEngine(), is overridden
+* Object mapper - CalciteTests
+* getJacksonModules() - is overridden
+
+Other:
+
+* createOperatorTable(), many overrides
+* createMacroTable(), three overrides
+
+* createMockRootSchema() called only from getSqlStatementFactory
+
+Tables are created in the testQuery stack.
+
+Try layers injectors.
+
+Start with per-test creation, as today. It is OK for the current tests to be overly aggressive, as long as the new ones can share code and have greater control.
+
+First step is to refactor based on non-guide structure (but with Guide in mind). Then switch to Guice.
