@@ -54,7 +54,6 @@ Case 1: Overall total (with nuances for skip empty buckets, by-segment): get sin
 
 ## Notes
 
-
 Random requirements:
 
 * By-segment
@@ -72,3 +71,52 @@ To convert merge:
   * Top aggregator
     * Handle empty input (with conditions, see above)
     * Add grand total, if requested
+
+## Top-Level Flow
+
+Runner stack:
+
+* What?
+* `TimeseriesQueryQueryToolChest.mergeResults()` -> anonymous runner
+* Anonymous merge runner
+  * Rewrite query to remove grand total flag
+  * Run `resultMergeQueryRunner`
+  * Result for zero rows
+  * Grand total 
+* Anonymous `resultMergeQueryRunner`
+  * Remove post aggregators
+  * Run merging runner
+  * Apply limit
+* Merging runner (if not by segment)
+* Base runner
+
+In more detail:
+
+* `TimeseriesQueryQueryToolChest.mergeResults()` returns a query runner
+* Creates an instance of `ResultMergeQueryRunner` which extends `BySegmentSkippingQueryRunner`
+* Provides the base runner and comparators
+* Creates an anonymous runner that takes the merge runner via a closure
+
+When the anonymous runner is run:
+
+* Rewrites the query to remove the grand total flag
+* Invokes the merging runner and obtains the results
+* Special cases ALL
+  * If the above results are empty, provide a zero result instead
+* If no grand total, return the results thus far.
+* Create a sequence which accumulates grand totals
+  * Totals are over all rows; no grouping here
+* Return a sequence which first iterates over the results
+  * Then inserts a grand-totals row.
+
+When the merging runner is run:
+
+* Calls `BySegmentSkippingQueryRunner.run()`
+* If by segment, just returns the base runner.
+* Else, calls `doRun()` with the base runner.
+* For Timeseries, `doRun()` is overridden in the `mergeResults()` method.
+  * `ResultMergeQueryRunner.doRun()` creates a `CombiningSequence` to do the merge
+* Removes the post-aggs
+* Calls `ResultMergeQueryRunner.doRun()`, with the rewritten query
+* Applies a limit
+  * Note: this means the limit is prior to grand totals, and so the last grand total will be wrong.
