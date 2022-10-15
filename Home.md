@@ -20,6 +20,7 @@ Projects
 * [[ZooKeeper Replacement]]
 * [[Toward Operators]]
 * [[Planner Tests]]
+* [[Window Functions]]
 
 Helpful Resources
 
