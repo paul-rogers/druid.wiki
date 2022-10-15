@@ -121,6 +121,28 @@ windowSpec:
       ')'
 ```
 
+### BigQuery
+
+Per [the docs](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls):
+
+```sql
+function_name ( [ argument_list ] ) OVER over_clause
+
+[over_clause](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_over_clause):
+  { named_window | ( [ [window_specification](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_window_spec) ] ) }
+
+window_specification:
+  [ named_window ]
+  [ PARTITION BY partition_expression [, ...] ]
+  [ ORDER BY expression [ { ASC | DESC }  ] [, ...] ]
+  [ [window_frame_clause](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_window_frame) ]
+
+window_frame_clause:
+  { rows_range } { [frame_start](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_window_frame) | [frame_between](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_window_frame) }
+
+[rows_range](https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls#def_window_frame):
+  { ROWS | RANGE }
+```
 ## Structure
 
 * One window-related function
@@ -131,6 +153,16 @@ windowSpec:
 
 The window definition defines a range of relative to the current row. To make that work, "future" rows have to be buffered back to the current row.
 
+It appears that, conceptually, we
+
+* Gather the list of rows within the frame
+* Compute aggregates for the frame, if any
+* Iterate over the rows
+* Fill in aggregates
+* Compute per-row values (those that depend on offsets)
+
+Since a window allows only one expression per window, the expression will be _either_ an aggregate, _or_ a relative expression.
+
 ## General Approach
 
 * Define Calcite syntax
@@ -138,13 +170,30 @@ The window definition defines a range of relative to the current row. To make th
 * Define implementation design
 * Operator-based implementation
 * Wire up to Calcite plan
+* Optimize buffering: discard rows ASAP
+* Partition by
 
-For implementation:
+Worry about named, table window functions later.
+
+## Design Sketch
+
+```text
+Window Op
+|
+Sort Op
+```
+
+## Tasks
 
 * Ordering solution (sort- and pqueue-based)
 * Buffering solution
-* Common row format
+* Common row format (Frames with column accessors?)
 * Aggregations
 * Assemble output row
 * Convert from incoming row/batch format
 * Convert to outgoing row/batch format
+* Source of data, maybe from CSV.
+* Window with entire rows.
+* Agg function over rows.
+* Relative function.
+* Assemble output row.
