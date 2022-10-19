@@ -5,6 +5,7 @@
 * [Postgres Overview](https://www.postgresql.org/docs/current/tutorial-window.html)
 * [Postgres Syntax](https://www.postgresql.org/docs/current/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS)
 * [Calcite SQL Syntax](https://calcite.apache.org/docs/reference.html)
+* [Efficient Processing of Window Functions in Analytical SQL Queries](https://www.vldb.org/pvldb/vol8/p1058-leis.pdf)
 
 ## Syntax
 
@@ -161,7 +162,13 @@ It appears that, conceptually, we
 * Fill in aggregates
 * Compute per-row values (those that depend on offsets)
 
-Since a window allows only one expression per window, the expression will be _either_ an aggregate, _or_ a relative expression.
+Since a window allows only one expression per window, the expression will be _either_ an aggregate, _or_ a relative expression. That is true at the syntax level. It would seem a good planner would combine functions with the same window into a single operator.
+
+From [Leis](https://www.vldb.org/pvldb/vol8/p1058-leis.pdf):
+
+* Window function evaluation is based on three simple and orthogonal concepts: partitioning, ordering, and framing.
+* The `partition by` clause partitions the input by one or more expressions into independent groups, and thereby restricts the window of a tuple.
+* Within each partition, the rows can be ordered using the `order by` clause.
 
 ## General Approach
 
@@ -185,15 +192,29 @@ Sort Op
 
 ## Tasks
 
-* Ordering solution (sort- and pqueue-based)
+* Common row format (Frames with column accessors?) - Done
+  * Simple Java object array
+  * With column accessor wrapper
+  * Define `Batch`, `BatchSchema` concepts from earlier discussion
+  * Readers and writers
+* Source of data, maybe from CSV.
+  * Reuse existing CSV reader?
+  * Output is a frame, or the above format?
 * Buffering solution
-* Common row format (Frames with column accessors?)
+  * Buffer batches, with row offsets.
+* Ordering solution (sort- and pqueue-based)
+  * Ordering in terms of column names or ordinals
+  * Translated to ordinals for access
+  * Comparators based on column accessors
 * Aggregations
 * Assemble output row
 * Convert from incoming row/batch format
+  * From native (many) to batch format (single
 * Convert to outgoing row/batch format
-* Source of data, maybe from CSV.
+  * From batch format to native (many)
 * Window with entire rows.
 * Agg function over rows.
 * Relative function.
 * Assemble output row.
+* Partitioned window function: streaming and buffered
+
