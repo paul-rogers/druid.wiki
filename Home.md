@@ -10,6 +10,7 @@ Druid notes
 * [[Metadata Storage]]
 * [[Calcite Notes]]
 * [[Calcite Integration]]
+* [[Calcite Table Functions]]
 * [[Clint's Filter Writeup]]
 * [[Query Execution in Tests]]
 
