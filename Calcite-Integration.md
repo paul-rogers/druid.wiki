@@ -69,7 +69,7 @@ Notes:
 Call resolution sequence:
 
 * `ProcedureNamespace.validateImpl(.)` special cases `SqlUserDefinedTableMacro`.
-* `SqlCallBinding` permutes operands. (Hence, must be replace to handle our case.)
+* `SqlCallBinding` permutes operands. (Hence, must be replaced to handle our case.)
 * `SqlUserDefinedTableMacro` converts operands to Java. But, methods are private, so must be cloned.
 
 ## External Tables
