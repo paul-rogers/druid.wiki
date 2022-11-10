@@ -39,7 +39,9 @@ This means:
 * `ExternalOperator` is an operator *definition*, which holds onto a `ExternalTableMacro`, which is also a definition, in its `tableMacro` field.
 * The `ExternalTableMacro` parameters are created once, via the Guice-created instance.
 
-It is not clear why `ExternalTableMacro` is created via Guice, other than for completeness. It is only ever used by `ExternalOperatorConversion` and probably could have been created directly within the constructor.
+Questions:
+
+* Why `ExternalTableMacro` is created via Guice, other than for completeness. It is only ever used by `ExternalOperatorConversion` and probably could have been created directly within the constructor. The answer is probably the `ObjectMapper` required by the constructor. Changed to not create through Guice.
 
 ### AST
 
@@ -77,7 +79,7 @@ ProcedureNamespace                          ExternalTable o-- ExternalDataSource
 
 Notes:
 
-* It would seem that we can create the `ExternalTableMacro` parameters once, and reuse them: no need to create them over and over.
+* It would seem that we can create the `ExternalTableMacro` parameters once, and reuse them: no need to create them over and over. (Done, use `DruidTypeSystem.TYPE_FACTORY` as the type factory.)
 
 ### Authorization
 
@@ -97,11 +99,9 @@ Notes:
 
 Questions:
 
-* Can the row type be cached in `ExternalTable` to avoid multiple converstions?
-* Can the `ExternalTable` be cached to avoid multiple conversions?
-
-### What?
-
-(Something happened after the above.)
+* Can the row type be cached in `ExternalTable` to avoid multiple conversions? (Yes, this works.)
+* Can the `ExternalTable` be cached to avoid multiple conversions? (Possibly not possible as coded, since the table is created from the table macro, which is a singleton. There is no place to hang a cached instance, that I can easily see.)
 
 ### Optimization
+
+* `ExternalTableScan` calls `ExternalTable.getDataSource()` multiple times.
