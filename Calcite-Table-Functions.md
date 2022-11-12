@@ -105,3 +105,51 @@ Questions:
 ### Optimization
 
 * `ExternalTableScan` calls `ExternalTable.getDataSource()` multiple times.
+
+## Extends Functionality
+
+See `UserDefinedTableMacroFunction` for details.
+
+* The parser creates an instance of a `SqlCall` with `ExtendsOperator` as the operator.
+* The first argument to the above call is the table function, the second is the schema.
+* `ExtendsOperator.rewriteCall(.)` gets the first argument, which must be an instance of `UserDefinedTableMacroFunction`.
+* It then calls `UserDefinedTableMacroFunction.rewriteCall(tableFnCall, schema)` where `tableFnCall` is a `SqlBasicCall` to the `UserDefinedTableMacroFunction`.
+* `UserDefinedTableMacroFunction.rewriteCall(.)` passes the schema into an ad-hoc copy of the `InputTableMacro`, which now holds onto the schema for later use.
+* Calcite obtains the table macro from the macro function, so both are cloned.
+* The above also creates a new call as an instance of `ExtendedCall` that also holds the schema, primarily for use in `unparse(.)`.
+* From here on, the flow is like that described earlier.
+
+Note that the need to make a copy of the macro provides an opportunity to cache the `ExternalTable` instance.
+ 
+## Create a New Table Function
+
+To create a external-table like table function:
+
+* Define a subclass of `TableMacro` to define function parameters and convert arguments to a `TranslatableTable`.
+* Define a subclass of `SqlUserDefinedTableMacro` which defines the above macro.
+* Define a subclass of `SqlOperatorConversion` to hold the above function definition.
+* Add the above operator conversion to `MSQSqlModule`.
+
+### For a Catalog-Linked Table Function
+
+* Bridge is `ExternalTableSpec`: produced by a `ExternalTableDefn`, used to construct an `ExternalDatasource and `ExternalTable`.
+* `ExternalTableDefn.applyParameters()` converts from a resolved table and parameter map to a `ExternalTableSpec`.
+
+To do:
+
+* Need a way to do the above without a resolved table.
+* When unparameterized, no merging. Instead, use table properties.
+* Must validate the resulting properties.
+* Easiest to create a `ResolvedTable`, but with properties from SQL.
+* Need to merge in the extends schema.
+* Filter the list of properties to get the SQL arguments for "raw" function. Probably just a list of names, in preferred order.
+* Custom macros must be defined statically, which means they need access to a table defn statically or via Guice.
+* Code to translate Table Defn properties to parameters. Control ordering so pass-by-position is stable.
+
+So:
+
+* The `TableMacro` takes an injected table defn or registry.
+* The `TableMacro` converts the defn properties to Calcite parameters (once, statically, using a fixed type factory).
+* `TableMacro.apply(.)` converts positional args to a map (using param definitions)
+* Then uses the `TableDefn` to create a `ExternalTableDefn`.
+* From there, create an `ExternalTable` as in the existing code.
