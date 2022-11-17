@@ -153,3 +153,38 @@ So:
 * `TableMacro.apply(.)` converts positional args to a map (using param definitions)
 * Then uses the `TableDefn` to create a `ExternalTableDefn`.
 * From there, create an `ExternalTable` as in the existing code.
+
+## Dynamic Table Functions
+
+A dynamic table function is one that is defined via metadata, rather than via a static definition at compile time. In our case, we want external tables to appear as table function so the user can parameterize them.
+
+Resolution:
+
+* `CalcitePlanner` is Druid's version of the Calcite planner, with customizations.
+* `CalcitePlanner` defines the operator table to be used to resolve functions.
+* `CalcitePlanner` creates an instance of `ChainedSqlOperatorTable` to hold both the usual `DruidOperatorTable` and a representation of dynamic table functions.
+* The chained table also holds an instance of `CalciteCatalogReader` which can retrieve functions from a Calcite schema.
+* `BaseDruidSqlValidator extends SqlValidatorImpl` `validateNamespace(.)` calls 
+* `SqlValidatorImpl.validate(.)` calls `validateScopedExpression(.)` to resolve our table function.
+* After several more steps, the above calls `ChainedSqlOperatorTable.lookupOperatorOverloads(.)` to find the function.
+* `ChainedSqlOperatorTable` first calls `DruidOperatorTable.lookupOperatorOverloads(.)`. Of course, our table-specific function isn't found there.
+* Then, `ChainedSqlOperatorTable` calls `CalciteCatalogReader.lookupOperatorOverloads(.)` to resolve. This code checks that the category is `FUNCTION` and, in particular, a table function. Our reference is a table function.
+* `CalciteCatalogReader.getFunctionsFrom()` determines the schemas to use to resolve the function: both the current (default) schema, which is `druid` and the root. Since external tables reside in the `ext` schema, we must explicitly reference them this way: `ext.myTable`.
+* `getFunctionsFrom(.)`, once it finds the `ext` schema, calls `getFunctions()` on that schema.
+* That schema is represented by a `CalciteSchema` which maps the `Schema` class that Druid provides.
+* `CalciteSchema.getFunctions()` loads "implicit" functions from the schema by calling `Schema.getFunctions(String name)`.
+* Druid schemas derive from the Druid `AbstractTableSchema`, which returns an empty list of functions by default.
+* `ExternalSchema` overrides this method to return a `ParameterizedTableMacro` for the table. This class extends `TableMacro` which matches the predicate that `getFunctionsFrom(.)` uses to match functions.
+* Calcite wraps the macro in a `SqlUserDefinedTableMacro`.
+* Function processing then continues as described earlier.
+
+Notes:
+
+`ChainedSqlOperatorTable` "implements the `SqlOperatorTable` interface by chaining together any number of underlying operator table instances."
+
+`CalciteCatalogReader` is a "`SqlOperatorTable` based on tables and functions defined schemas."
+
+Issues:
+
+* Function resolution happens twice. How can we cache the values?
+* The visitor misses the dynamic function, thus omitting security checks for the external table.
