@@ -27,13 +27,16 @@ See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/maste
 
 Type inference happens in `SqlValidatorImpl`. The validator walks the tree to, among other things, validate the type of each node. Basics:
 
-* The planner invoked the `CanclitePlanner.validate()` method.
-* The validator invokes `validateQuery()` to walk the `SELECT` nodes.
+* The planner invoked the `CalcitePlanner.validate()` method.
+* The validator invokes `validateQuery()` to walk the `SELECT` nodes. Or, in the more recent version of Druid, `validateInsert()` to validate the `INSERT` node, which then calls `validateSelect()` which calls `validateQuery()`.
+* This code then validates each namespace using `validateNamespace()`.
 * If our expression is in the `SELECT` list (the most common case), then `validateSelectItem()` does the work.
 * `deriveType()` computes the type of that one item.
-* Most expressions are functions. The `accept()` method of the function does the function-specific validation.
-* The `DeriveTpyeVisitor` drives the process by validating operands. The visitor itself is not recursive: a different instance is used for each expression level.
-* Each function has a `deriveType` implementation which invokes `valdateOperands` and then `inferReturnType`.
+* The `DeriveTypeVisitor` drives the process by validating operands. The visitor itself is not recursive: a different instance is used for each expression level.
+* Most expressions are functions. The `visit(SqlCall)` method of the `DeriveTypeVisitor()` does the function-specific validation, starting with the call to the function.
+* `visit()` obtains the operator from the call. The operator is a subclass of `SqlFunction`. It then calls `deriveType()` on the operator.
+* The `SqlFunction.deriveType()` looks up the actual `SqlFunction`. (This is confusing: we're already in a `SqlFunction`.)
+* Each function has a `deriveType()` implementation which invokes `validateOperands` and then `inferReturnType`.
 
 The result is that each function is responsible for its own type inference. Along the way:
 
