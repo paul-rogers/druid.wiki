@@ -23,6 +23,24 @@ See slide 23 of [this presentation](https://github.com/zabetak/slides/blob/maste
 
 * SQL is parsed to 'SqlNode'. A converter produces `RelNode`s.
 
+## Function Resolution
+
+* Validation occurs in two (?) stages.
+  * `performUnconditionalRewrites()` which resolves functions then calls `rewriteCall()` to optional rewrite the node to something else. "These rewrites massage the expression tree into a standard form so that the rest of the validation logic can be simpler."
+  * Type inference (overload resolution) which seems to look up functions a second time (in the rewritten form?)
+* The unconditional rewrite stage resolves functions. At this point, we don't have type information, so we just use the name. if there is only one matching name, we set the operator on the call node to this one and only candidate.
+* When resolving the new syntax, we have the following node stack: `EXTEND(TABLE(<table-fn>), <schema>)`. After rewrite, we have `TABLE(<table-fn>)` with the schema stashed in a new `ExtendedCall` node. In detail: `TABLE(ExtendedCall(ShimTableMacroFunction(UserDefinedTableMacroFunction(<table-macro>, <schema>))))`.
+* The validator then walks the tree again to derive types: `SqlValidator.deriveTypeImpl()`.
+* `SqlUserDefinedTableMacro` defers to `SqlFunction` to re-resolve the functions once types are known. This second resolution uses the operator table, which is wrapped to include the catalog. This second lookup uses argument names and types.
+* As this is happening, each call to `SqlUserDefinedTableMacro.getTable()` converts arguments and calls `TableMacro.apply()` which results in multiple recreations of the underlying table.
+* The `apply()` method is called again in the SQL-to-Rel converter. Thus, the user-defined table macro remains in the parse tree.
+* As an aside, there is a `SqlValidatorImpl.validateAccess()` method that is intended to do table validation. Perhaps we can switch to that.
+
+To summarize:
+
+* The unconditional rewrite stage first looks up functions. If there is a single match, that match is rewritten. In or case, EXTEND is rewritten.
+* The type derivation stage looks up functions again, then uses the underlying table to provide the row type for the function call.
+
 ## Type Inference
 
 Type inference happens in `SqlValidatorImpl`. The validator walks the tree to, among other things, validate the type of each node. Basics:
@@ -67,9 +85,8 @@ In `validate()` step:
 * `DruidOperatorTable.lookupOperatorOverloads` looks up the function (by name). Gets the `SqlOperatorConversion` from the definition by calling `calciteOperator()`, which becomes the result above. (There is only one overload in this case.)
 * Above is repeated a second time during validation.
 * `SqlUtil.lookupSubjectRoutesByName` does the second call, and filters by type which, for our use, is `SqlSyntax` of either `FUNCTION` or `SPECIAL`.
-* `ProcedureNamespace.validate()` calls `valiateImpl()` which calls `getTable()` on the UDF (the `ExternalOperatorConversion`) to get a ? on which it then calls `getRowType()`. Here, it seems each procedure defines a "namespace", of name `CATALOG`.
-* `ExternalOperatorConversion.getTable()` is in the base class.
-It calls `SqlUserDefinedTableMacro.convertArguments()` to get the list of arguments, which are computed from a call to `ExternalTableMacro.getParameters()` compared against the actual operand list.
+* `ProcedureNamespace.validate()` calls `validateImpl()` which calls `getTable()` on the UDF (the `ExternalOperatorConversion`) to get a `TranslatableTable` on which it then calls `getRowType()`. Here, it seems each procedure defines a "namespace", of name `CATALOG`.
+* `ExternalOperatorConversion.getTable()` is in the base class which calls `SqlUserDefinedTableMacro.convertArguments()` to get the list of arguments, which are computed from a call to `ExternalTableMacro.getParameters()` compared against the actual operand list.
 * `ExternalOperatorConversion.getTable`: “Returns the table in this UDF, or null if there is no table.” The rest is details of how this is done by default.
 * `convertArguments()` converts arguments to Java format. At this point, there is a 1:1 mapping between actual arguments and parameter definitions. The type of the definition is used to coerce the actual argument to the desired type. The list of parameters is obtained from `ExternalTableMacro`.
 * `ExternalOperatorConversion.getTable()` after converting the arguments, calls `ExternalTableMacro.apply()` to “apply” the arguments and return a `TranslatableTable` table. That is, we go from call + arguments to a table node. In this case, a `DruidTable`.
