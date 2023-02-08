@@ -30,3 +30,4 @@ Helpful Resources
 Other Notes
 
 * [[Druid Query Engine Integration]]
+* [[Scripts]]
