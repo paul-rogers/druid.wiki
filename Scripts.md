@@ -14,3 +14,9 @@ mvn clean package -P dist,skip-static-checks,skip-tests -Dmaven.javadoc.skip=tru
 
 mvn checkstyle:checkstyle -nsu $*
 ```
+
+Calcite error format:
+
+```text
+From line 2, column 95 to line 2, column 123: <msg>
+```
