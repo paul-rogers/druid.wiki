@@ -13,6 +13,7 @@ Druid notes
 * [[Calcite Table Functions]]
 * [[Clint's Filter Writeup]]
 * [[Query Execution in Tests]]
+* [[Aggregators for the Catalog]]
 
 Projects
 
