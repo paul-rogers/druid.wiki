@@ -7,6 +7,7 @@ Druid notes
 * [[Custom Service]]
 * [[Integration Test Analysis]]
 * [[Integration Test Revisions]]
+* [[Integration Tests for Extensions]]
 * [[Metadata Storage]]
 * [[Calcite Notes]]
 * [[Calcite Integration]]
