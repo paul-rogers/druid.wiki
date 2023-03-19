@@ -15,15 +15,16 @@ Druid notes
 * [[Clint's Filter Writeup]]
 * [[Query Execution in Tests]]
 * [[Aggregators for the Catalog]]
+* [[Compaction Notes]]
 
 Projects
 
-* [[Query Profile]]
-* [[Single Process]]
-* [[ZooKeeper Replacement]]
-* [[Toward Operators]]
+* [[Query Profile]] (Abandoned)
+* [[Single Process]] (Abandoned)
+* [[ZooKeeper Replacement]] (Abandoned)
+* [[Toward Operators]] (Abandoned)
 * [[Planner Tests]]
-* [[Window Functions]]
+* [[Window Functions]] (Abandoned)
 
 Helpful Resources
 
