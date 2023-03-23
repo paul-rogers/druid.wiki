@@ -16,6 +16,7 @@ Druid notes
 * [[Query Execution in Tests]]
 * [[Aggregators for the Catalog]]
 * [[Compaction Notes]]
+* [[MSQ Schemaless Notes]]
 
 Projects
 
