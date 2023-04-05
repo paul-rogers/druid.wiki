@@ -17,7 +17,7 @@ Druid notes
 * [[Aggregators for the Catalog]]
 * [[Compaction Notes]]
 * [[MSQ Schemaless Notes]]
-[[Tombstone Design Notes]]
+* [[Tombstone Design Notes]]
 
 Projects
 
