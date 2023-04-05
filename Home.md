@@ -18,6 +18,7 @@ Druid notes
 * [[Compaction Notes]]
 * [[MSQ Schemaless Notes]]
 * [[Tombstone Design Notes]]
+* [[Segment Management Brainstorming]]
 
 Projects
 
