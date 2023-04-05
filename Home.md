@@ -19,6 +19,7 @@ Druid notes
 * [[MSQ Schemaless Notes]]
 * [[Tombstone Design Notes]]
 * [[Segment Management Brainstorming]]
+* [[Concurrent Compaction and Ingestion Analysis]]
 
 Projects
 
