@@ -20,6 +20,7 @@ Druid notes
 * [[Tombstone Design Notes]]
 * [[Segment Management Brainstorming]]
 * [[Concurrent Compaction and Ingestion Analysis]]
+* [[A Git-Inspired, Minimal-Lock Solution to Concurrent Ingestion and Compaction]]
 
 Projects
 
